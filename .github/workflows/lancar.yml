@@ -46,7 +46,7 @@ jobs:
   mac:
     needs: versao
     if: needs.versao.outputs.nova == 'sim'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: VERSAO="${{ needs.versao.outputs.v }}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal
