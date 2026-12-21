@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         finder = Finder(this) { l -> found = l; auto(); render() }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        if (b == null) Updater.check(this, false) { newVersion = it; shown = ""; render() }
+        if (b == null) Updater.check(this, false) { r, _ -> newVersion = r; shown = ""; render() }
     }
 
     override fun onStart() {
@@ -295,8 +295,11 @@ class MainActivity : Activity() {
         menu.add(0, 102, 1, "Detalhes da velocidade")
         menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
         setOnMenuItemClickListener {
-            if (it.itemId == 100) Updater.check(this@MainActivity, true) { r ->
-                newVersion = r; if (r == null) { Hub.note = "Você já tem a versão mais nova"; Hub.detail = ""; Hub.good = true }; shown = ""; render()
+            if (it.itemId == 100) Updater.check(this@MainActivity, true) { r, reached ->
+                newVersion = r; if (r == null) {
+                    Hub.note = if (reached) "Você já tem a versão mais nova" else "Não consegui verificar"
+                    Hub.detail = if (reached) "" else "Veja a internet e tente de novo."; Hub.good = reached
+                }; shown = ""; render()
             } else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
                 .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
                 .setPositiveButton("Fechar", null).show()

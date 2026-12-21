@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -15,7 +14,7 @@ import java.net.URL
  * O Android recusa sozinho qualquer versão que não tenha a mesma assinatura desta.
  */
 object Updater {
-    class Release(val version: String, val url: String, val size: Long)
+    class Release(val version: String, val url: String)
     private var failed: ((String) -> Unit)? = null
 
     fun newer(a: String, b: String): Boolean {
@@ -29,35 +28,42 @@ object Updater {
         if (responseCode != 200) throw java.io.IOException("resposta $responseCode")
     }
 
-    fun check(c: Context, now: Boolean, result: (Release?) -> Unit) {
+    /**
+     * Pergunta pela página comum do GitHub, que redireciona para a versão mais nova.
+     * A API tem limite de 60 consultas por hora por internet, e muita gente divide o mesmo endereço.
+     */
+    fun check(c: Context, now: Boolean, result: (new: Release?, reached: Boolean) -> Unit) {
         val app = c.applicationContext
-        if (BuildConfig.REPO.isEmpty()) { if (now) result(null); return }
+        if (BuildConfig.REPO.isEmpty()) { if (now) result(null, false); return }
         if (!now && System.currentTimeMillis() - Store.checked(app) < 12 * 3600_000L) return
         Thread {
-            val r = runCatching {
-                val j = JSONObject(open("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").inputStream.bufferedReader().use { it.readText() })
-                Store.checked(app, System.currentTimeMillis())
-                val v = j.getString("tag_name").removePrefix("v"); val a = j.getJSONArray("assets")
-                (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk") && newer(v, BuildConfig.VERSION_NAME) }
-                    ?.let { Release(v, it.getString("browser_download_url"), it.getLong("size")) }
+            val base = "https://github.com/${BuildConfig.REPO}/releases"
+            val v = runCatching {
+                val h = URL("$base/latest").openConnection() as HttpURLConnection
+                h.requestMethod = "HEAD"; h.instanceFollowRedirects = false; h.useCaches = false; h.connectTimeout = 8000; h.readTimeout = 15000
+                try { h.responseCode; h.getHeaderField("Location")?.substringAfterLast("/tag/v", "")?.takeIf { VERSION.matches(it) } } finally { h.disconnect() }
             }.getOrNull()
-            if (now || r != null) Hub.main.post { result(r) }
+            if (v != null) Store.checked(app, System.currentTimeMillis())
+            val r = if (v != null && newer(v, BuildConfig.VERSION_NAME)) Release(v, "$base/download/v$v/Cometa-$v.apk") else null
+            if (now || r != null) Hub.main.post { result(r, v != null) }
         }.start()
     }
+    private val VERSION = Regex("\\d+(\\.\\d+){1,2}")
 
     /** Baixa direto para o instalador do Android, sem guardar cópia. */
     fun install(c: Context, r: Release, fail: (String) -> Unit) {
         val app = c.applicationContext; failed = fail
         Thread {
             try {
+                val web = open(r.url); val size = web.contentLengthLong
                 val pi = app.packageManager.packageInstaller
                 val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                    setAppPackageName(app.packageName); setSize(r.size)
+                    setAppPackageName(app.packageName); if (size > 0) setSize(size)
                     if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
                 val id = pi.createSession(p)
                 pi.openSession(id).use { s ->
-                    s.openWrite("cometa", 0, r.size).use { o -> open(r.url).inputStream.use { it.copyTo(o, 1 shl 16) }; s.fsync(o) }
+                    s.openWrite("cometa", 0, size).use { o -> web.inputStream.use { it.copyTo(o, 1 shl 16) }; s.fsync(o) }
                     val f = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                     s.commit(PendingIntent.getBroadcast(app, id, Intent(app, InstallReceiver::class.java), f).intentSender)
                 }

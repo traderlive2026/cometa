@@ -4,27 +4,25 @@ import CryptoKit
 /// Atualização pelo GitHub Releases. Só instala pacotes assinados com a chave deste app.
 enum Updater {
     struct Release { var version: String; var zip: URL; var sig: URL }
-    private struct Api: Decodable {
-        struct Asset: Decodable { var name: String; var browser_download_url: URL }
-        var tag_name: String; var assets: [Asset]
-    }
     private static func info(_ k: String) -> String { Bundle.main.infoDictionary?[k] as? String ?? "" }
 
     static func newer(_ a: String, _ b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
 
     static func check(_ current: String, _ done: @escaping (_ new: Release?, _ reached: Bool) -> Void) {
         let repo = info("CometaRepo")
-        guard !repo.isEmpty, let u = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { done(nil, false); return }
-        // Sem cache: a versão que acabou de sair precisa aparecer na hora.
-        let q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        URLSession.shared.dataTask(with: q) { d, _, _ in
+        let base = "https://github.com/\(repo)/releases"
+        guard !repo.isEmpty, let u = URL(string: base + "/latest") else { done(nil, false); return }
+        // A página comum do GitHub redireciona para a versão mais nova. A API tem limite de 60 consultas
+        // por hora por internet, e muita gente divide o mesmo endereço.
+        var q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        q.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: q) { _, a, _ in
             var r: Release?, reached = false
-            if let d, let a = try? JSONDecoder().decode(Api.self, from: d) {
+            if let last = a?.url?.lastPathComponent, last.range(of: "^v[0-9]+(\\.[0-9]+){1,2}$", options: .regularExpression) != nil {
                 reached = true
-                let v = a.tag_name.hasPrefix("v") ? String(a.tag_name.dropFirst()) : a.tag_name
-                if newer(v, current), let z = a.assets.first(where: { $0.name.hasSuffix("-mac.zip") }),
-                   let s = a.assets.first(where: { $0.name == z.name + ".sig" }) {
-                    r = Release(version: v, zip: z.browser_download_url, sig: s.browser_download_url)
+                let v = String(last.dropFirst())
+                if newer(v, current), let z = URL(string: "\(base)/download/v\(v)/Cometa-\(v)-mac.zip"), let s = URL(string: z.absoluteString + ".sig") {
+                    r = Release(version: v, zip: z, sig: s)
                 }
             }
             DispatchQueue.main.async { [r, reached] in done(r, reached) }
