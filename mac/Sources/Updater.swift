@@ -12,19 +12,22 @@ enum Updater {
 
     static func newer(_ a: String, _ b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
 
-    static func check(_ current: String, _ done: @escaping (Release?) -> Void) {
+    static func check(_ current: String, _ done: @escaping (_ new: Release?, _ reached: Bool) -> Void) {
         let repo = info("CometaRepo")
-        guard !repo.isEmpty, let u = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { done(nil); return }
-        URLSession.shared.dataTask(with: u) { d, _, _ in
-            var r: Release?
+        guard !repo.isEmpty, let u = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { done(nil, false); return }
+        // Sem cache: a versão que acabou de sair precisa aparecer na hora.
+        let q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        URLSession.shared.dataTask(with: q) { d, _, _ in
+            var r: Release?, reached = false
             if let d, let a = try? JSONDecoder().decode(Api.self, from: d) {
+                reached = true
                 let v = a.tag_name.hasPrefix("v") ? String(a.tag_name.dropFirst()) : a.tag_name
                 if newer(v, current), let z = a.assets.first(where: { $0.name.hasSuffix("-mac.zip") }),
                    let s = a.assets.first(where: { $0.name == z.name + ".sig" }) {
                     r = Release(version: v, zip: z.browser_download_url, sig: s.browser_download_url)
                 }
             }
-            DispatchQueue.main.async { done(r) }
+            DispatchQueue.main.async { [r, reached] in done(r, reached) }
         }.resume()
     }
 

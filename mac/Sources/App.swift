@@ -113,9 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func checkNow() { check(quiet: false) }
     @objc private func daily() { check(quiet: true) }
     private func check(quiet: Bool) {
-        Updater.check(version) { [weak self] r in
+        Updater.check(version) { [weak self] r, reached in
             guard let self else { return }
             if let r { self.update = r; if !quiet { self.install() } }
+            else if !quiet && !reached { self.tell("Não consegui verificar", "Veja a internet e tente de novo em alguns minutos.") }
             else if !quiet { self.tell("Nenhuma atualização encontrada", "Você está na versão \(self.version).") }
         }
     }
