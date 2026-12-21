@@ -310,3 +310,28 @@ fun cleanName(raw: String): String {
     }.filter { it.isNotEmpty() }
     return parts.takeLast(8).joinToString("/").ifEmpty { "arquivo" }
 }
+
+/** Velocidade real: só os bytes que passaram no último segundo. Parou de passar, cai a zero. */
+class Meter {
+    private val at = ArrayDeque<Long>(); private val bytes = ArrayDeque<Long>()
+    fun reset() { at.clear(); bytes.clear() }
+    fun add(now: Long, done: Long) {
+        if (bytes.isNotEmpty() && done < bytes.last()) reset()
+        at.addLast(now); bytes.addLast(done); trim(now)
+    }
+    private fun trim(now: Long) { while (at.size > 1 && at[1] <= now - 1000) { at.removeFirst(); bytes.removeFirst() } }
+    /** Bytes por segundo, ou -1 enquanto ainda não dá para medir. */
+    fun rate(now: Long): Long {
+        trim(now)
+        if (at.isEmpty() || now - at.first() < 300) return -1
+        return (bytes.last() - bytes.first()) * 1000 / (now - at.first())
+    }
+}
+
+/** "48" + "MB/s". */
+fun speedText(rate: Long): Pair<String, String> = when {
+    rate < 0 -> "–" to "MB/s"
+    rate < 1_000_000 -> "${rate / 1000}" to "KB/s"
+    rate < 9_950_000 -> "${(rate + 50_000) / 1_000_000},${(rate + 50_000) / 100_000 % 10}" to "MB/s"
+    else -> "${(rate + 500_000) / 1_000_000}" to "MB/s"
+}

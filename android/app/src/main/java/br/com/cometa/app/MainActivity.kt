@@ -11,7 +11,6 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -33,14 +32,14 @@ class MainActivity : Activity() {
     private lateinit var core: ImageView
     private lateinit var head: TextView
     private lateinit var text: TextView
-    private lateinit var foot: TextView
     private lateinit var buttons: LinearLayout
     private lateinit var devices: FrameLayout
     private lateinit var finder: Finder
     private var found: List<Found> = emptyList()
     private var pairing: Pairing? = null; private var pairName = ""; private var pairBusy = false
     private var newVersion: Updater.Release? = null; private var updating = false
-    private var shown = ""
+    private var shown = ""; private var low = 0; private var lastSpeed = 0L
+    private val tick = Runnable { render() }
     /** Depois de tocar em Desligar, não reconecta sozinho até a pessoa pedir. */
     private var manual = false
     private val watch: () -> Unit = { render() }
@@ -53,7 +52,7 @@ class MainActivity : Activity() {
         rings = Rings(this)
         title = label(22f, TEXT, bold = true); sub = label(15f, GOLD).apply { letterSpacing = .16f; isAllCaps = true }
         percent = label(72f, TEXT, thin = true); core = disc(R.drawable.i_envia, dp(72), ICON, dp(16))
-        head = label(20f, TEXT, bold = true); text = label(15f, SOFT); foot = label(14f, 0xFF857F77.toInt())
+        head = label(20f, TEXT, bold = true); text = label(15f, SOFT)
         buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         devices = FrameLayout(this)
         val menu = ImageView(this).apply {
@@ -71,7 +70,7 @@ class MainActivity : Activity() {
             addView(percent, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP)); addView(core, at(dp(72), dp(72), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(title, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(60))); addView(sub, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(12)))
             addView(menu, at(dp(48), dp(48), Gravity.TOP or Gravity.END, side = dp(8)))
-            addView(words, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM, side = dp(24))); addView(foot, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            addView(words, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM, side = dp(24)))
         }
         setContentView(root)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
@@ -79,8 +78,8 @@ class MainActivity : Activity() {
         root.setOnApplyWindowInsetsListener { _, i ->
             @Suppress("DEPRECATION") val t = i.systemWindowInsetTop; @Suppress("DEPRECATION") val d = i.systemWindowInsetBottom
             fun top(v: View, m: Int) { (v.layoutParams as FrameLayout.LayoutParams).topMargin = t + m; v.requestLayout() }
-            fun low(v: View, m: Int) { (v.layoutParams as FrameLayout.LayoutParams).bottomMargin = d + m; v.requestLayout() }
-            top(title, dp(20)); top(sub, dp(58)); top(menu, dp(11)); low(words, dp(56)); low(foot, dp(20))
+            fun lift(v: View, m: Int) { (v.layoutParams as FrameLayout.LayoutParams).bottomMargin = d + m; v.requestLayout() }
+            top(title, dp(20)); top(sub, dp(58)); top(menu, dp(11)); lift(words, dp(28)); if (low != d) { low = d; shown = ""; root.post { render() } }
             i
         }
         root.addOnLayoutChangeListener { _, l, t, r, bo, ol, ot, or, ob -> if (r - l != or - ol || bo - t != ob - ot) { shown = ""; root.post { render() } } }
@@ -100,7 +99,7 @@ class MainActivity : Activity() {
         shown = ""; render()
     }
 
-    override fun onStop() { super.onStop(); finder.stop(); found = emptyList(); Hub.watchers.remove(watch) }
+    override fun onStop() { super.onStop(); root.removeCallbacks(tick); finder.stop(); found = emptyList(); Hub.watchers.remove(watch) }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -183,6 +182,10 @@ class MainActivity : Activity() {
         if (key != shown) { shown = key; build(state) }
         if (moving) {
             rings.progress = Hub.fraction()
+            // O número muda duas vezes por segundo, para dar para ler; se o envio travar, ele cai a zero.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastSpeed >= 500) { lastSpeed = now; rings.speed = Hub.meter.rate(now) }
+            root.removeCallbacks(tick); root.postDelayed(tick, 500)
             percent.text = if (Hub.total > 0) "${(Hub.fraction() * 100).toInt()}%" else "…"
             head.text = if (Hub.count > 1) "Arquivo ${Hub.index} de ${Hub.count}" else Hub.file
         }
@@ -192,7 +195,7 @@ class MainActivity : Activity() {
         val moving = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
         val center = if (state == "procurando" || state == "achou") .47f else .42f
         rings.set(center, if (state == "achou") WIDE else BASE, if (state == "achou") WIDE_A else BASE_A)
-        if (!moving) rings.progress = -1f
+        if (!moving) { rings.progress = -1f; rings.speed = -1; lastSpeed = 0 }
         rings.pulse = state == "procurando" || state == "ligando" || state == "autorizando"
         percent.visibility = if (moving || state == "codigo") View.VISIBLE else View.GONE
         percent.textSize = if (moving) 72f else 54f; percent.letterSpacing = if (moving) -.03f else .06f
@@ -201,7 +204,7 @@ class MainActivity : Activity() {
         (core.layoutParams as FrameLayout.LayoutParams).topMargin = cy - dp(36); core.requestLayout()
         percent.measure(0, 0); (percent.layoutParams as FrameLayout.LayoutParams).topMargin = cy - percent.measuredHeight / 2; percent.requestLayout()
         devices.removeAllViews(); buttons.removeAllViews()
-        foot.text = "versão ${BuildConfig.VERSION_NAME}"; core.setOnClickListener(null); core.isClickable = false
+        core.setOnClickListener(null); core.isClickable = false
         val done = state == "ligado" && Hub.note != null
         core.setImageResource(if (done && Hub.good) R.drawable.i_ok else if (state == "ligado" || state == "ligando") R.drawable.i_mac else R.drawable.i_envia)
         core.setColorFilter(if (state == "ligado") GOLD else ICON)
@@ -225,11 +228,13 @@ class MainActivity : Activity() {
                 add("É igual, autorizar", true) { answer(true) }; add("Não é igual", false) { answer(false) }
             }
             "ligando" -> say("", "")
-            "SENDING", "RECEIVING" -> { say(Hub.file, "Pode sair desta tela. O envio continua."); add("Cancelar", false) { Hub.cancel() } }
+            "SENDING", "RECEIVING" -> { say(Hub.file, ""); add("Cancelar", false) { Hub.cancel() } }
             "ligado" -> {
-                if (done) say(Hub.note!!, Hub.detail) else say("Pronto para enviar e receber", "O que o Mac mandar cai em Downloads.")
-                add("Fotos e vídeos", true) { pick(true) }; add("Arquivos", false) { pick(false) }
-                add("Desligar", false) { manual = true; Hub.note = null; Hub.stop() }
+                if (done) say(Hub.note!!, Hub.detail) else say("", "")
+                // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
+                if (done && Hub.good) Hub.note.let { n -> Hub.main.postDelayed({ if (Hub.note === n) { Hub.note = null; Hub.tell() } }, 6000) }
+                buttons.addView(split("Desligar", { manual = true; Hub.note = null; Hub.stop() }, "Arquivos") { pick() },
+                    LinearLayout.LayoutParams(MATCH_PARENT, dp(56)).apply { topMargin = dp(10) })
             }
         }
         newVersion?.let { v ->
@@ -238,6 +243,13 @@ class MainActivity : Activity() {
             }
         }
         head.visibility = if (head.text.isEmpty()) View.GONE else View.VISIBLE
+        text.visibility = if (text.text.isEmpty()) View.GONE else View.VISIBLE
+        // No envio, o nome do arquivo fica logo abaixo da velocidade, e não colado no botão.
+        head.maxLines = if (!moving) 4 else if (root.height < dp(720)) 1 else 2
+        head.ellipsize = if (moving && head.maxLines == 1) android.text.TextUtils.TruncateAt.MIDDLE else android.text.TextUtils.TruncateAt.END
+        (buttons.layoutParams as LinearLayout.LayoutParams).topMargin =
+            if (moving) maxOf(dp(8), root.height - low - dp(28 + 64 + 54) - cy - dp(216)) else dp(20)
+        buttons.requestLayout()
         core.contentDescription = null
     }
 
@@ -262,10 +274,8 @@ class MainActivity : Activity() {
     }
 
     // Seletor do próprio Android: rápido e sem pedir acesso a todas as fotos.
-    private fun pick(photos: Boolean) {
-        val i = if (photos && Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
-        else Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            .apply { if (photos) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")) }
+    private fun pick() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         runCatching { @Suppress("DEPRECATION") startActivityForResult(i, 2) }
     }
 
@@ -282,9 +292,10 @@ class MainActivity : Activity() {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
         menu.add(0, 100, 1, "Procurar atualização")
+        menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
         setOnMenuItemClickListener {
             if (it.itemId == 100) Updater.check(this@MainActivity, true) { r ->
-                newVersion = r; if (r == null) { Hub.note = "Você já tem a versão mais nova"; Hub.detail = "" }; shown = ""; render()
+                newVersion = r; if (r == null) { Hub.note = "Você já tem a versão mais nova"; Hub.detail = ""; Hub.good = true }; shown = ""; render()
             } else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")
                 .setNegativeButton("Voltar", null).setPositiveButton("Esquecer") { _, _ ->
                     Store.forget(this@MainActivity, macs[it.itemId].hex); shortcuts()

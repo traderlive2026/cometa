@@ -18,6 +18,7 @@ object Hub {
     var note: String? = null; var detail = ""; var good = false
     /** O serviço só fica ligado depois do envio se o app foi aberto pela pessoa. */
     var keep = false
+    val meter = Meter()
     val watchers = LinkedHashSet<() -> Unit>()
     var stop: () -> Unit = {}
     var cancel: () -> Unit = {}

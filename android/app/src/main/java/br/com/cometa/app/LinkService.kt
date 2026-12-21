@@ -139,8 +139,8 @@ class LinkService : Service() {
             Hub.main.post {
                 if (dead || g != gen) return@post
                 val p = if (sending) Phase.SENDING else Phase.RECEIVING
-                if (Hub.phase != p) { Hub.phase = p; Hub.note = null; wake.acquire(30 * 60_000L); wifi.acquire() }
-                Hub.file = name; Hub.index = index; Hub.count = count; Hub.done = done; Hub.total = total
+                if (Hub.phase != p) { Hub.phase = p; Hub.meter.reset(); Hub.note = null; wake.acquire(30 * 60_000L); wifi.acquire() }
+                Hub.file = name; Hub.index = index; Hub.count = count; Hub.done = done; Hub.total = total; Hub.meter.add(now, done)
                 Hub.tell()
                 if (now - lastNote > 700) { lastNote = now; refresh() }
             }
