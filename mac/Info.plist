@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleName</key><string>Cometa</string>
+    <key>CFBundleDisplayName</key><string>Cometa</string>
+    <key>CFBundleIdentifier</key><string>br.com.cometa.mac</string>
+    <key>CFBundleExecutable</key><string>Cometa</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>@VERSAO@</string>
+    <key>CFBundleVersion</key><string>@VERSAO@</string>
+    <key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>O Cometa usa a rede local para encontrar o seu celular e trocar arquivos com ele.</string>
+    <key>NSBonjourServices</key><array><string>_cometa._tcp</string></array>
+    <key>NSDownloadsFolderUsageDescription</key><string>Os arquivos que chegam do celular são guardados em Downloads.</string>
+    <key>CometaRepo</key><string>@REPO@</string>
+    <key>CometaChave</key><string>@CHAVE@</string>
+    <key>NSServices</key><array><dict>
+        <key>NSMessage</key><string>enviarParaCelular</string>
+        <key>NSPortName</key><string>Cometa</string>
+        <key>NSMenuItem</key><dict><key>default</key><string>Enviar para o celular</string></dict>
+        <key>NSSendFileTypes</key><array><string>public.item</string></array>
+        <key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
+    </dict></array>
+</dict></plist>

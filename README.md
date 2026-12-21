@@ -1,0 +1,21 @@
+# Cometa
+
+Manda arquivos entre Android e Mac pela rede local, direto, sem nuvem.
+
+- `android/`: app Android em Kotlin, sem bibliotecas (cerca de 100 KB)
+- `mac/`: app do Mac em Swift, sem bibliotecas
+- `docs/PROTOCOLO.md`: a conversa entre os dois, base para a versão Windows
+- `test/`: teste das duas pontas conversando
+- `.github/workflows/lancar.yml`: monta, assina e publica cada versão
+
+## Instalar
+- **Mac:** dois cliques em `Instalar no Mac.command`.
+- **Android:** abra o arquivo `Cometa-<versão>.apk` no celular.
+
+## Lançar uma atualização para todo mundo
+1. Os segredos da pasta `chaves/` precisam estar no GitHub (Settings > Secrets and variables > Actions).
+2. `git tag v0.2.0 && git push --tags`
+
+O GitHub monta tudo e os apps avisam que há versão nova. **O repositório precisa ser público** para os apps enxergarem as versões.
+
+A pasta `chaves/` nunca vai para o GitHub. Sem ela não dá mais para atualizar quem já instalou: guarde uma cópia.

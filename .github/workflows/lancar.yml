@@ -1,0 +1,53 @@
+# Lançar uma versão: git tag v0.2.0 && git push --tags
+# Sai sozinho para todo mundo pelo GitHub Releases. Para o Windows, basta somar um job
+# "windows" que envie Cometa-<versão>-windows.zip como artefato: a assinatura e a publicação já valem para ele.
+name: Lançar versão
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Montar e assinar
+        env:
+          KEYSTORE: ${{ secrets.COMETA_KEYSTORE_BASE64 }}
+          COMETA_SENHA: ${{ secrets.COMETA_SENHA }}
+          COMETA_KEYSTORE: /tmp/cometa.p12
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          printf %s "$KEYSTORE" | base64 -d > /tmp/cometa.p12
+          cd android && ./gradlew assembleRelease -Pversao="$V" -Prepo="$GITHUB_REPOSITORY"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Cometa-$V.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: "Cometa-*.apk", if-no-files-found: error }
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: VERSAO="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: "mac/saida/Cometa-*-mac.zip", if-no-files-found: error }
+  publicar:
+    needs: [android, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: pacotes, merge-multiple: true }
+      - name: Assinar e publicar
+        env:
+          CHAVE: ${{ secrets.COMETA_ASSINATURA_BASE64 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf %s "$CHAVE" | base64 -d > /tmp/chave.pem
+          cd pacotes
+          for z in *.zip; do openssl pkeyutl -sign -rawin -inkey /tmp/chave.pem -in "$z" -out "$z.sig"; done
+          rm /tmp/chave.pem
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Cometa ${GITHUB_REF_NAME#v}" --generate-notes ./*

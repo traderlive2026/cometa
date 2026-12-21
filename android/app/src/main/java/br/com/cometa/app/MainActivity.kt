@@ -1,0 +1,301 @@
+package br.com.cometa.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
+import kotlin.math.cos
+import kotlin.math.sin
+
+class MainActivity : Activity() {
+    private lateinit var root: FrameLayout
+    private lateinit var rings: Rings
+    private lateinit var title: TextView
+    private lateinit var sub: TextView
+    private lateinit var percent: TextView
+    private lateinit var core: ImageView
+    private lateinit var head: TextView
+    private lateinit var text: TextView
+    private lateinit var foot: TextView
+    private lateinit var buttons: LinearLayout
+    private lateinit var devices: FrameLayout
+    private lateinit var finder: Finder
+    private var found: List<Found> = emptyList()
+    private var pairing: Pairing? = null; private var pairName = ""; private var pairBusy = false
+    private var newVersion: Updater.Release? = null; private var updating = false
+    private var shown = ""
+    /** Depois de tocar em Desligar, não reconecta sozinho até a pessoa pedir. */
+    private var manual = false
+    private val watch: () -> Unit = { render() }
+
+    private fun at(w: Int, h: Int, gravity: Int, top: Int = 0, bottom: Int = 0, side: Int = 0) =
+        FrameLayout.LayoutParams(w, h, gravity).apply { setMargins(side, top, side, bottom) }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        rings = Rings(this)
+        title = label(22f, TEXT, bold = true); sub = label(15f, GOLD).apply { letterSpacing = .16f; isAllCaps = true }
+        percent = label(72f, TEXT, thin = true); core = disc(R.drawable.i_envia, dp(72), ICON, dp(16))
+        head = label(20f, TEXT, bold = true); text = label(15f, SOFT); foot = label(14f, 0xFF857F77.toInt())
+        buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        devices = FrameLayout(this)
+        val menu = ImageView(this).apply {
+            setImageResource(R.drawable.i_mais); setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Mais opções"
+            setOnClickListener { options(this) }
+        }
+        val words = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(head); addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
+        }
+        root = FrameLayout(this).apply {
+            addView(rings, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(devices, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(percent, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP)); addView(core, at(dp(72), dp(72), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            addView(title, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(60))); addView(sub, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(12)))
+            addView(menu, at(dp(48), dp(48), Gravity.TOP or Gravity.END, side = dp(8)))
+            addView(words, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM, side = dp(24))); addView(foot, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        }
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        else @Suppress("DEPRECATION") { root.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION }
+        root.setOnApplyWindowInsetsListener { _, i ->
+            @Suppress("DEPRECATION") val t = i.systemWindowInsetTop; @Suppress("DEPRECATION") val d = i.systemWindowInsetBottom
+            fun top(v: View, m: Int) { (v.layoutParams as FrameLayout.LayoutParams).topMargin = t + m; v.requestLayout() }
+            fun low(v: View, m: Int) { (v.layoutParams as FrameLayout.LayoutParams).bottomMargin = d + m; v.requestLayout() }
+            top(title, dp(20)); top(sub, dp(58)); top(menu, dp(11)); low(words, dp(56)); low(foot, dp(20))
+            i
+        }
+        root.addOnLayoutChangeListener { _, l, t, r, bo, ol, ot, or, ob -> if (r - l != or - ol || bo - t != ob - ot) { shown = ""; root.post { render() } } }
+        finder = Finder(this) { l -> found = l; auto(); render() }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        if (b == null) Updater.check(this, false) { newVersion = it; shown = ""; render() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Hub.keep = true; Hub.watchers.add(watch)
+        shortcuts()
+        // Tenta direto o último Mac usado, sem esperar a busca.
+        val last = Store.last(this)
+        if (Hub.phase == Phase.OFF && !manual && last != null && Store.macs(this).any { it.hex == last }) Hub.connect(this, last)
+        shown = ""; render()
+    }
+
+    override fun onStop() { super.onStop(); finder.stop(); found = emptyList(); Hub.watchers.remove(watch) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) { pairing?.cancel(); Hub.keep = false; if (Hub.phase == Phase.ON || Hub.phase == Phase.CONNECTING) Hub.stop() }
+    }
+
+    private fun auto() {
+        if (Hub.phase != Phase.OFF || manual || pairBusy || pairing != null) return
+        val mine = Store.macs(this).map { it.hex }
+        found.firstOrNull { it.hex in mine }?.let { Hub.connect(this, it.hex, it) }
+    }
+
+    private fun tap(f: Found) {
+        manual = false; Hub.note = null
+        if (Store.macs(this).any { it.hex == f.hex }) Hub.connect(this, f.hex, f) else pair(f)
+    }
+
+    private fun pair(f: Found) {
+        if (pairBusy) return
+        pairBusy = true; pairName = f.name; render()
+        Thread {
+            val p = runCatching {
+                val s = Net.dial(this, f.host, f.port, 4000)
+                try { Client.pair(s, Store.myId(this), phoneName()) } catch (e: Exception) { s.close(); throw e }
+            }.getOrNull()
+            runOnUiThread {
+                pairBusy = false
+                if (isDestroyed) { p?.cancel(); return@runOnUiThread }
+                pairing = p; pairHost = f
+                if (p == null) { Hub.note = "Não consegui falar com ${f.name}"; Hub.detail = "Toque nele para tentar de novo."; Hub.good = false }
+                render()
+            }
+        }.start()
+    }
+    private var pairHost: Found? = null
+
+    private fun answer(yes: Boolean) {
+        val p = pairing ?: return; val f = pairHost ?: return
+        pairing = null; pairBusy = yes; render()
+        Thread {
+            val peer = runCatching { p.finish(yes) }.getOrNull()
+            runOnUiThread {
+                pairBusy = false
+                if (peer != null && peer.id.hex() == f.hex) {
+                    Store.save(this, Mac(peer, f.host.hostAddress, f.port)); Store.last(this, f.hex)
+                    shortcuts(); Hub.connect(this, f.hex, f)
+                } else if (yes) { Hub.note = "Não foi autorizado"; Hub.detail = "Confirme o mesmo número no Mac e no celular."; Hub.good = false }
+                shown = ""; render()
+            }
+        }.start()
+    }
+
+    private fun phoneName(): String {
+        val n = runCatching { android.provider.Settings.Global.getString(contentResolver, "device_name") }.getOrNull()
+        return (n ?: Build.MODEL ?: "Celular").take(60)
+    }
+
+    /** Faz o Mac aparecer direto no menu Compartilhar do Android. */
+    private fun shortcuts() {
+        val m = getSystemService(ShortcutManager::class.java)
+        runCatching {
+            m.dynamicShortcuts = Store.macs(this).take(3).map {
+                ShortcutInfo.Builder(this, it.hex).setShortLabel(it.peer.name).setLongLived(true)
+                    .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                    .setCategories(setOf("br.com.cometa.app.MAC"))
+                    .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW)).build()
+            }
+        }
+    }
+
+    private fun render() {
+        if (root.height == 0) return
+        val p = Hub.phase; val moving = p == Phase.SENDING || p == Phase.RECEIVING
+        val state = when {
+            pairing != null -> "codigo"; pairBusy -> "autorizando"; moving -> "$p"; p == Phase.ON -> "ligado"
+            p == Phase.CONNECTING -> "ligando"; found.isEmpty() -> "procurando"; else -> "achou"
+        }
+        if (p == Phase.OFF && pairing == null && !pairBusy) finder.start() else finder.stop()
+        val key = state + Hub.note + Hub.mac + found.joinToString { it.hex } + newVersion?.version + updating
+        if (key != shown) { shown = key; build(state) }
+        if (moving) {
+            rings.progress = Hub.fraction()
+            percent.text = if (Hub.total > 0) "${(Hub.fraction() * 100).toInt()}%" else "…"
+            head.text = if (Hub.count > 1) "Arquivo ${Hub.index} de ${Hub.count}" else Hub.file
+        }
+    }
+
+    private fun build(state: String) {
+        val moving = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
+        val center = if (state == "procurando" || state == "achou") .47f else .42f
+        rings.set(center, if (state == "achou") WIDE else BASE, if (state == "achou") WIDE_A else BASE_A)
+        if (!moving) rings.progress = -1f
+        rings.pulse = state == "procurando" || state == "ligando" || state == "autorizando"
+        percent.visibility = if (moving || state == "codigo") View.VISIBLE else View.GONE
+        percent.textSize = if (moving) 72f else 54f; percent.letterSpacing = if (moving) -.03f else .06f
+        core.visibility = if (moving || state == "codigo") View.GONE else View.VISIBLE
+        val cy = (root.height * center).toInt()
+        (core.layoutParams as FrameLayout.LayoutParams).topMargin = cy - dp(36); core.requestLayout()
+        percent.measure(0, 0); (percent.layoutParams as FrameLayout.LayoutParams).topMargin = cy - percent.measuredHeight / 2; percent.requestLayout()
+        devices.removeAllViews(); buttons.removeAllViews()
+        foot.text = "versão ${BuildConfig.VERSION_NAME}"; core.setOnClickListener(null); core.isClickable = false
+        val done = state == "ligado" && Hub.note != null
+        core.setImageResource(if (done && Hub.good) R.drawable.i_ok else if (state == "ligado" || state == "ligando") R.drawable.i_mac else R.drawable.i_envia)
+        core.setColorFilter(if (state == "ligado") GOLD else ICON)
+        val names = state in listOf("ligado", "ligando") || moving
+        title.text = if (state == "codigo" || state == "autorizando") pairName else if (names) Hub.mac else getString(R.string.app)
+        sub.text = when (state) {
+            "procurando" -> "Procurando aparelhos…"; "achou" -> if (found.size == 1) "1 aparelho por perto" else "${found.size} aparelhos por perto"
+            "codigo" -> "Autorizar"; "autorizando" -> "Autorizando…"; "ligando" -> "Conectando…"
+            "SENDING" -> "Enviando…"; "RECEIVING" -> "Recebendo…"; else -> "Conectado"
+        }
+        fun say(a: String, b: String) { head.text = a; text.text = b }
+        fun add(t: String, full: Boolean, tap: () -> Unit) = buttons.addView(pill(t, full, tap),
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(54)).apply { topMargin = dp(10) })
+        when (state) {
+            "procurando" -> say(Hub.note ?: "", if (Hub.note != null) Hub.detail else "Abra o Cometa no Mac, na mesma rede Wi-Fi.")
+            "achou" -> { say(Hub.note ?: "Para onde vai?", if (Hub.note != null) Hub.detail else "Toque no aparelho para conectar."); place() }
+            "autorizando" -> say("Confirme também no Mac", "Falta o Mac responder.")
+            "codigo" -> {
+                percent.text = pairing!!.code.let { it.take(3) + " " + it.drop(3) }
+                say("O Mac mostra este número?", "Se for igual, confirme aqui e lá. É só esta vez.")
+                add("É igual, autorizar", true) { answer(true) }; add("Não é igual", false) { answer(false) }
+            }
+            "ligando" -> say("", "")
+            "SENDING", "RECEIVING" -> { say(Hub.file, "Pode sair desta tela. O envio continua."); add("Cancelar", false) { Hub.cancel() } }
+            "ligado" -> {
+                if (done) say(Hub.note!!, Hub.detail) else say("Pronto para enviar e receber", "O que o Mac mandar cai em Downloads.")
+                add("Fotos e vídeos", true) { pick(true) }; add("Arquivos", false) { pick(false) }
+                add("Desligar", false) { manual = true; Hub.note = null; Hub.stop() }
+            }
+        }
+        newVersion?.let { v ->
+            if (!moving && state != "codigo") add(if (updating) "Atualizando…" else "Atualizar para a versão ${v.version}", !updating && state != "ligado") {
+                if (!updating) { updating = true; render(); Updater.install(this, v) { err -> updating = false; Hub.note = "Não deu para atualizar"; Hub.detail = err; render() } }
+            }
+        }
+        head.visibility = if (head.text.isEmpty()) View.GONE else View.VISIBLE
+        core.contentDescription = null
+    }
+
+    /** Coloca os aparelhos em volta do celular, no anel do meio. */
+    private fun place() {
+        val r = dp(150f).toDouble(); val x = root.width / 2.0; val y = root.height * .47
+        val mine = Store.macs(this).map { it.hex }
+        found.take(5).forEachIndexed { i, f ->
+            val a = Math.toRadians(doubleArrayOf(-90.0, 150.0, 30.0, 210.0, -30.0)[i])
+            val size = if (i == 0) dp(84) else dp(62)
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                addView(disc(R.drawable.i_mac, size, if (f.hex in mine || i == 0) GOLD else ICON, size / 4), LinearLayout.LayoutParams(size, size))
+                addView(label(14f, TEXT, bold = true).apply { text = f.name; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(dp(120), WRAP_CONTENT).apply { topMargin = dp(6) })
+                contentDescription = "Conectar ao ${f.name}"; setOnClickListener { tap(f) }
+            }
+            devices.addView(box, FrameLayout.LayoutParams(dp(120), WRAP_CONTENT).apply {
+                leftMargin = (x + r * cos(a) - dp(60)).toInt().coerceIn(0, root.width - dp(120)); topMargin = (y + r * sin(a) - size / 2).toInt()
+            })
+        }
+    }
+
+    // Seletor do próprio Android: rápido e sem pedir acesso a todas as fotos.
+    private fun pick(photos: Boolean) {
+        val i = if (photos && Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        else Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            .apply { if (photos) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")) }
+        runCatching { @Suppress("DEPRECATION") startActivityForResult(i, 2) }
+    }
+
+    @Deprecated("API clássica, sem bibliotecas extras")
+    override fun onActivityResult(code: Int, result: Int, d: Intent?) {
+        if (code != 2 || result != RESULT_OK || d == null) return
+        val uris = ArrayList<Uri>(); d.clipData?.let { c -> for (k in 0 until c.itemCount) uris.add(c.getItemAt(k).uri) }
+        if (uris.isEmpty()) d.data?.let { uris.add(it) }
+        val hex = Hub.hex.ifEmpty { Store.last(this) ?: "" }
+        if (uris.isNotEmpty() && hex.isNotEmpty()) Hub.send(this, hex, uris)
+    }
+
+    private fun options(v: View) = PopupMenu(this, v, Gravity.END).apply {
+        val macs = Store.macs(this@MainActivity)
+        macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
+        menu.add(0, 100, 1, "Procurar atualização")
+        setOnMenuItemClickListener {
+            if (it.itemId == 100) Updater.check(this@MainActivity, true) { r ->
+                newVersion = r; if (r == null) { Hub.note = "Você já tem a versão mais nova"; Hub.detail = "" }; shown = ""; render()
+            } else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")
+                .setNegativeButton("Voltar", null).setPositiveButton("Esquecer") { _, _ ->
+                    Store.forget(this@MainActivity, macs[it.itemId].hex); shortcuts()
+                    if (Hub.hex == macs[it.itemId].hex) { Hub.note = null; Hub.stop() }
+                }.show()
+            true
+        }
+    }.show()
+
+    private companion object {
+        val BASE = floatArrayOf(71f, 128f, 186f); val BASE_A = floatArrayOf(.55f, .34f, .16f)
+        val WIDE = floatArrayOf(71f, 150f, 226f); val WIDE_A = floatArrayOf(.55f, .4f, .16f)
+    }
+}

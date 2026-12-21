@@ -1,0 +1,15 @@
+chaves/
+mac/saida/
+mac/montar.log
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+test/jvm/build/
+test/jvm/.gradle/
+test/jvm/.kotlin/
+*.apk
+.DS_Store
+*.dmg
+_to_delete/

@@ -1,0 +1,312 @@
+package br.com.cometa.app
+
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.math.BigInteger
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.util.concurrent.LinkedBlockingQueue
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+// Núcleo sem nada do Android: roda e é testado também em uma JVM comum.
+
+const val CHUNK = 256 * 1024
+private const val MAX_FRAME = CHUNK + 1024
+private val MAGIC = "PNT1".toByteArray()
+
+class NotAuthorized : IOException("aparelho não autorizado")
+
+class Peer(val id: ByteArray, val name: String, val key: ByteArray)
+
+object Crypt {
+    private val rng = SecureRandom()
+    fun random(n: Int) = ByteArray(n).also { rng.nextBytes(it) }
+    fun sha(vararg p: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").run { p.forEach { update(it) }; digest() }
+
+    fun transcript(vararg p: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run {
+        p.forEach { update(ByteBuffer.allocate(4).putInt(it.size).array()); update(it) }
+        digest()
+    }
+
+    fun hmac(key: ByteArray, vararg p: ByteArray): ByteArray = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(key, "HmacSHA256")); p.forEach { update(it) }; doFinal()
+    }
+
+    fun hkdf(ikm: ByteArray, salt: ByteArray, info: String, n: Int): ByteArray =
+        hmac(hmac(salt, ikm), info.toByteArray(), byteArrayOf(1)).copyOf(n)
+
+    fun newKeys(): KeyPair =
+        KeyPairGenerator.getInstance("EC").run { initialize(ECGenParameterSpec("secp256r1")); generateKeyPair() }
+
+    fun encode(k: KeyPair): ByteArray {
+        val w = (k.public as ECPublicKey).w
+        val out = ByteArray(65); out[0] = 4
+        fun put(v: BigInteger, at: Int) {
+            val b = v.toByteArray(); val s = maxOf(0, b.size - 32)
+            System.arraycopy(b, s, out, at + 32 - (b.size - s), b.size - s)
+        }
+        put(w.affineX, 1); put(w.affineY, 33)
+        return out
+    }
+
+    fun agree(mine: KeyPair, other: ByteArray): ByteArray {
+        if (other.size != 65 || other[0] != 4.toByte()) throw IOException("chave inválida")
+        val params = (mine.public as ECPublicKey).params
+        val x = BigInteger(1, other.copyOfRange(1, 33)); val y = BigInteger(1, other.copyOfRange(33, 65))
+        val p = (params.curve.field as ECFieldFp).p
+        val right = x.pow(3).add(params.curve.a.multiply(x)).add(params.curve.b).mod(p)
+        if (x >= p || y >= p || y.multiply(y).mod(p) != right) throw IOException("chave fora da curva")
+        val pub = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params))
+        return KeyAgreement.getInstance("ECDH").run { init(mine.private); doPhase(pub, true); generateSecret() }
+    }
+}
+
+private fun OutputStream.frame(vararg p: ByteArray) {
+    val n = p.sumOf { it.size }
+    val b = ByteBuffer.allocate(4 + n).putInt(n); p.forEach { b.put(it) }
+    write(b.array()); flush()
+}
+
+private fun DataInputStream.frame(max: Int = 1024): ByteArray {
+    val n = readInt()
+    if (n < 1 || n > max) throw IOException("quadro inválido")
+    return ByteArray(n).also { readFully(it) }
+}
+
+/** Autorização em andamento: mostra [code] e chama [finish] com a resposta da pessoa. */
+class Pairing(private val sock: Socket, private val input: DataInputStream, private val t: ByteArray,
+              val code: String, private val peer: Peer) {
+    fun finish(accept: Boolean): Peer? = sock.use {
+        if (!accept) { it.getOutputStream().frame(byteArrayOf(0)); return null }
+        it.getOutputStream().frame(byteArrayOf(1), Crypt.hmac(peer.key, "ok-c".toByteArray(), t))
+        it.soTimeout = 120_000
+        val r = input.frame()
+        val ok = r.size == 33 && r[0] == 1.toByte() &&
+            MessageDigest.isEqual(r.copyOfRange(1, 33), Crypt.hmac(peer.key, "ok-s".toByteArray(), t))
+        if (ok) peer else null
+    }
+    fun cancel() { runCatching { sock.close() } }
+}
+
+object Client {
+    fun pair(sock: Socket, id: ByteArray, name: String): Pairing {
+        sock.soTimeout = 10_000
+        val inp = DataInputStream(sock.getInputStream()); val out = sock.getOutputStream()
+        val keys = Crypt.newKeys(); val pk = Crypt.encode(keys); val n = Crypt.random(32)
+        val f1 = MAGIC + byteArrayOf(1) + id + Crypt.sha(pk, n) + name.toByteArray()
+        out.frame(f1)
+        val f2 = inp.frame()
+        if (f2.size < 113) throw IOException("resposta inválida")
+        val f3 = pk + n
+        out.frame(f3)
+        val z = Crypt.agree(keys, f2.copyOf(65)); val t = Crypt.transcript(f1, f2, f3)
+        val c = ByteBuffer.wrap(Crypt.hkdf(z, t, "cometa par codigo", 4)).int.toLong() and 0xffffffffL
+        return Pairing(sock, inp, t, (c % 1_000_000).toString().padStart(6, '0'),
+            Peer(f2.copyOfRange(97, 113), String(f2, 113, f2.size - 113), Crypt.hkdf(z, t, "cometa par chave", 32)))
+    }
+
+    fun connect(sock: Socket, id: ByteArray, peer: Peer, sink: Sink, ev: Events): Link {
+        sock.soTimeout = 5_000; sock.tcpNoDelay = true
+        val inp = DataInputStream(sock.getInputStream()); val out = sock.getOutputStream()
+        val keys = Crypt.newKeys()
+        val f1 = MAGIC + byteArrayOf(2) + id + Crypt.encode(keys) + Crypt.random(32)
+        out.frame(f1)
+        val r = inp.frame()
+        if (r.size != 129) throw NotAuthorized()
+        val f2 = r.copyOf(97); val t = Crypt.transcript(f1, f2)
+        if (!MessageDigest.isEqual(r.copyOfRange(97, 129), Crypt.hmac(peer.key, "s".toByteArray(), t))) throw NotAuthorized()
+        out.frame(Crypt.hmac(peer.key, "c".toByteArray(), t))
+        val z = Crypt.agree(keys, f2.copyOf(65)) + peer.key
+        sock.soTimeout = 0
+        return Link(sock, inp, out, Crypt.hkdf(z, t, "c2s", 32), Crypt.hkdf(z, t, "s2c", 32), sink, ev)
+    }
+}
+
+class Item(val name: String, val size: Long, val open: () -> InputStream)
+
+interface Target {
+    fun write(b: ByteArray, off: Int, len: Int)
+    fun commit()
+    fun abort()
+}
+
+fun interface Sink { fun create(name: String, size: Long): Target }
+
+interface Events {
+    fun progress(sending: Boolean, name: String, index: Int, count: Int, done: Long, total: Long)
+    fun finished(sending: Boolean, ok: Int, count: Int, cancelled: Boolean)
+    fun closed(polite: Boolean)
+}
+
+/** Conexão cifrada, usada nos dois sentidos ao mesmo tempo. Parada, não gasta processador. */
+class Link(private val sock: Socket, private val inp: DataInputStream, private val out: OutputStream,
+           sendKey: ByteArray, recvKey: ByteArray, private val sink: Sink, private val ev: Events) {
+    private val sk = SecretKeySpec(sendKey, "AES"); private val rk = SecretKeySpec(recvKey, "AES")
+    private val enc = Cipher.getInstance("AES/GCM/NoPadding"); private val dec = Cipher.getInstance("AES/GCM/NoPadding")
+    private var sn = 0L; private var rn = 0L
+    private val wire = ByteArray(4 + MAX_FRAME)
+    private val queue = LinkedBlockingQueue<List<Item>>()
+    private val gate = Object()
+    private val waiting = HashSet<Int>(); private var okCount = 0
+    @Volatile private var stopSend = false
+    @Volatile private var refused = false
+    @Volatile var open = true; private set
+    private var nextId = 1
+
+    fun start() {
+        Thread({ readLoop() }, "cometa-le").start()
+        Thread({ sendLoop() }, "cometa-envia").start()
+    }
+
+    fun send(items: List<Item>) { if (items.isNotEmpty()) queue.add(items) }
+    fun cancelSend() { stopSend = true; synchronized(gate) { gate.notifyAll() } }
+    fun cancelReceive() { refused = true; runCatching { put(6, byteArrayOf(2)) } }
+    fun close() { runCatching { put(7) }; shut(true) }
+
+    private fun shut(polite: Boolean) {
+        synchronized(gate) { if (!open) return; open = false; gate.notifyAll() }
+        runCatching { sock.close() }
+        queue.add(emptyList())
+        ev.closed(polite)
+    }
+
+    private fun nonce(n: Long) = GCMParameterSpec(128, ByteBuffer.allocate(12).putInt(0).putLong(n).array())
+
+    private fun put(type: Int, body: ByteArray = ByteArray(0)) {
+        val p = ByteArray(1 + body.size); p[0] = type.toByte(); System.arraycopy(body, 0, p, 1, body.size)
+        put(p, p.size)
+    }
+
+    private fun put(plain: ByteArray, n: Int) = synchronized(wire) {
+        enc.init(Cipher.ENCRYPT_MODE, sk, nonce(sn++))
+        val c = enc.doFinal(plain, 0, n, wire, 4)
+        ByteBuffer.wrap(wire).putInt(c)
+        out.write(wire, 0, 4 + c)
+    }
+
+    private fun sendLoop() {
+        while (true) {
+            val items = queue.take()
+            if (!open) return
+            try { sendBatch(items) } catch (e: Exception) {
+                ev.finished(true, 0, items.size, false); shut(false); return
+            }
+        }
+    }
+
+    private fun sendBatch(items: List<Item>) {
+        stopSend = false
+        synchronized(gate) { waiting.clear(); okCount = 0 }
+        val total = if (items.any { it.size < 0 }) -1L else items.sumOf { it.size }
+        put(1, ByteBuffer.allocate(12).putInt(items.size).putLong(total).array())
+        val buf = ByteArray(CHUNK + 5); var done = 0L
+        for ((i, it) in items.withIndex()) {
+            if (stopSend) break
+            val id = nextId++
+            synchronized(gate) { waiting.add(id) }
+            val name = it.name.toByteArray()
+            put(2, ByteBuffer.allocate(12 + name.size).putInt(id).putLong(it.size).put(name).array())
+            ev.progress(true, it.name, i + 1, items.size, done, total)
+            val bb = ByteBuffer.wrap(buf); buf[0] = 3; bb.putInt(1, id)
+            var failed = false
+            try {
+                it.open().use { s ->
+                    while (!stopSend) {
+                        val n = s.read(buf, 5, CHUNK)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        try { put(buf, n + 5) } catch (e: Exception) { throw Broken(e) }
+                        done += n
+                        ev.progress(true, it.name, i + 1, items.size, done, total)
+                    }
+                }
+            } catch (e: Broken) { throw e } catch (e: Exception) { failed = true }
+            // Arquivo que não pôde ser lido: tamanho não bate e quem recebe descarta.
+            if (failed) put(4, ByteBuffer.allocate(5).putInt(id).put(1).array())
+            else if (!stopSend) put(4, ByteBuffer.allocate(5).putInt(id).put(0).array())
+        }
+        synchronized(gate) { while (open && !stopSend && waiting.isNotEmpty()) gate.wait() }
+        if (stopSend) put(6, byteArrayOf(1))
+        ev.finished(true, synchronized(gate) { okCount }, items.size, stopSend)
+    }
+
+    private class Broken(e: Exception) : IOException(e)
+
+    private fun readLoop() {
+        val cipher = ByteArray(MAX_FRAME); val b = ByteArray(MAX_FRAME); val bb = ByteBuffer.wrap(b)
+        var target: Target? = null; var cur = 0; var size = 0L; var got = 0L; var name = ""
+        var count = 0; var index = 0; var total = 0L; var done = 0L; var saved = 0; var active = false
+        var polite = false
+        fun drop() { target?.let { runCatching { it.abort() } }; target = null }
+        try {
+            while (true) {
+                val len = inp.readInt()
+                if (len < 17 || len > MAX_FRAME) throw IOException("quadro inválido")
+                inp.readFully(cipher, 0, len)
+                dec.init(Cipher.DECRYPT_MODE, rk, nonce(rn++))
+                val n = dec.doFinal(cipher, 0, len, b, 0)
+                if (n < 1) throw IOException("quadro vazio")
+                fun need(k: Int) { if (n < k) throw IOException("quadro curto") }
+                when (b[0].toInt()) {
+                    1 -> { need(13); drop(); refused = false; active = true
+                        count = bb.getInt(1); total = bb.getLong(5); index = 0; done = 0; saved = 0 }
+                    2 -> { need(14); drop()
+                        cur = bb.getInt(1); size = bb.getLong(5); got = 0; index++
+                        name = String(b, 13, n - 13)
+                        if (!refused) target = runCatching { sink.create(cleanName(name), size) }.getOrNull()
+                        if (!refused) ev.progress(false, name, index, count, done, total) }
+                    3 -> { need(5); val k = n - 5; got += k; done += k
+                        if (bb.getInt(1) == cur) target?.let { try { it.write(b, 5, k) } catch (e: Exception) { drop() } }
+                        if (!refused) ev.progress(false, name, index, count, done, total) }
+                    4 -> { need(6); val t = target; target = null; var ok = false
+                        if (t != null) {
+                            if (b[5] == 0.toByte() && (size < 0 || got == size)) ok = runCatching { t.commit() }.isSuccess
+                            if (!ok) runCatching { t.abort() }
+                        }
+                        if (ok) saved++
+                        if (!refused) {
+                            put(5, ByteBuffer.allocate(5).putInt(bb.getInt(1)).put(if (ok) 0 else 1).array())
+                            if (index == count) { active = false; ev.finished(false, saved, count, false) }
+                        } }
+                    5 -> { need(6); synchronized(gate) {
+                        if (waiting.remove(bb.getInt(1)) && b[5] == 0.toByte()) okCount++
+                        gate.notifyAll() } }
+                    6 -> { need(2)
+                        if (b[1] == 1.toByte()) { drop(); if (active) { active = false; ev.finished(false, saved, count, true) } }
+                        else cancelSend() }
+                    7 -> { polite = true; throw EOFException() }
+                }
+            }
+        } catch (e: Exception) {
+            drop()
+            if (active) ev.finished(false, saved, count, false)
+            shut(polite)
+        }
+    }
+}
+
+/** Nada que venha da rede pode escrever fora da pasta de destino. */
+fun cleanName(raw: String): String {
+    val parts = raw.split('/').map { p ->
+        p.filter { it.code >= 32 && it !in "\\:*?\"<>|" }.trim().trimStart('.').trimEnd('.').let { if (it.length > 120) it.take(100) + it.takeLast(20) else it }
+    }.filter { it.isNotEmpty() }
+    return parts.takeLast(8).joinToString("/").ifEmpty { "arquivo" }
+}

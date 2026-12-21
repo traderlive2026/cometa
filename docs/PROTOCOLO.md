@@ -1,0 +1,39 @@
+# Protocolo Cometa v1
+
+O mesmo protocolo vale para Android, Mac e (depois) Windows. O computador escuta, o celular conecta.
+
+- **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex) e `nome`.
+- **Transporte:** uma única conexão TCP na rede local, usada nos dois sentidos.
+- **Quadro:** `u32` big-endian com o tamanho, depois o conteúdo.
+- **Criptografia:** ECDH P-256 a cada conexão, HKDF-SHA256, HMAC-SHA256 e AES-256-GCM (acelerado pelo processador).
+
+`h(x)` é SHA-256. `T` é a transcrição: `h(len(q1) q1 len(q2) q2 ...)` com `len` em `u32`.
+
+## Autorizar (uma vez)
+1. C→S `"PNT1" 01 idC[16] h(pkC nC)[32] nomeC`
+2. S→C `pkS[65] nS[32] idS[16] nomeS`
+3. C→S `pkC[65] nC[32]`
+4. `chave = HKDF(ecdh, salt=T, "cometa par chave", 32)`; `codigo = HKDF(ecdh, salt=T, "cometa par codigo", 4) mod 1000000`
+5. Os dois mostram o código de 6 números. A pessoa confirma nos dois lados.
+6. Cada lado envia `01 HMAC(chave, "ok-s" | "ok-c" + T)`, ou `00` se recusou. Só então a chave é guardada.
+
+O compromisso `h(pkC nC)` do passo 1 impede que alguém no meio procure chaves que deem o mesmo código.
+
+## Conectar (aparelho já autorizado)
+1. C→S `"PNT1" 02 idC[16] pkC[65] nC[32]`
+2. S→C `pkS[65] nS[32] HMAC(chave, "s" T)`, com `T` sobre q1 e `pkS nS`. Aparelho desconhecido recebe `00`.
+3. C→S `HMAC(chave, "c" T)`
+4. Chaves da sessão: `HKDF(ecdh + chave, salt=T, "c2s" | "s2c", 32)`
+
+Depois disso todo quadro é AES-256-GCM (texto cifrado + tag de 16), com nonce `00000000` + contador `u64` por sentido.
+
+## Mensagens
+| Tipo | Conteúdo |
+|---|---|
+| 1 LOTE | `u32` quantidade, `u64` total de bytes |
+| 2 INICIO | `u32` id, `i64` tamanho (-1 = desconhecido), nome UTF-8 (pastas com `/`) |
+| 3 DADOS | `u32` id, bytes (até 256 KB) |
+| 4 FIM | `u32` id, `u8` 0 = completo, 1 = falhou na origem |
+| 5 RECEBIDO | `u32` id, `u8` 0 = gravado, 1 = erro |
+| 6 CANCELAR | `u8` 1 = quem envia, 2 = quem recebe |
+| 7 TCHAU | conexão encerrada de propósito |
