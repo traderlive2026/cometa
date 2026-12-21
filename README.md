@@ -14,7 +14,7 @@ Manda arquivos entre Android e Mac pela rede local, direto, sem nuvem.
 
 ## Lançar uma atualização para todo mundo
 1. Os segredos da pasta `chaves/` precisam estar no GitHub (Settings > Secrets and variables > Actions).
-2. `git tag v0.2.0 && git push --tags`
+2. Mude `versao=` em `android/gradle.properties` (por exemplo `0.2.0`) e envie para a `main`.
 
 O GitHub monta tudo e os apps avisam que há versão nova. **O repositório precisa ser público** para os apps enxergarem as versões.
 

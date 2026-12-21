@@ -1,14 +1,31 @@
-# Lançar uma versão: git tag v0.2.0 && git push --tags
+# Lançar uma versão: mude "versao=" em android/gradle.properties e envie para a main.
 # Sai sozinho para todo mundo pelo GitHub Releases. Para o Windows, basta somar um job
 # "windows" que envie Cometa-<versão>-windows.zip como artefato: a assinatura e a publicação já valem para ele.
 name: Lançar versão
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [main]
+    paths: ["android/gradle.properties", ".github/workflows/lancar.yml"]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  versao:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+      nova: ${{ steps.v.outputs.nova }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V="$(sed -n 's/^versao=//p' android/gradle.properties)"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "nova=nao" >> "$GITHUB_OUTPUT"; echo "A v$V já foi publicada."; else echo "nova=sim" >> "$GITHUB_OUTPUT"; fi
   android:
+    needs: versao
+    if: needs.versao.outputs.nova == 'sim'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,21 +37,23 @@ jobs:
           COMETA_SENHA: ${{ secrets.COMETA_SENHA }}
           COMETA_KEYSTORE: /tmp/cometa.p12
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${{ needs.versao.outputs.v }}"
           printf %s "$KEYSTORE" | base64 -d > /tmp/cometa.p12
           cd android && ./gradlew assembleRelease -Pversao="$V" -Prepo="$GITHUB_REPOSITORY"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Cometa-$V.apk"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: "Cometa-*.apk", if-no-files-found: error }
   mac:
+    needs: versao
+    if: needs.versao.outputs.nova == 'sim'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: VERSAO="${GITHUB_REF_NAME#v}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal
+      - run: VERSAO="${{ needs.versao.outputs.v }}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: "mac/saida/Cometa-*-mac.zip", if-no-files-found: error }
   publicar:
-    needs: [android, mac]
+    needs: [versao, android, mac]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -50,4 +69,5 @@ jobs:
           cd pacotes
           for z in *.zip; do openssl pkeyutl -sign -rawin -inkey /tmp/chave.pem -in "$z" -out "$z.sig"; done
           rm /tmp/chave.pem
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Cometa ${GITHUB_REF_NAME#v}" --generate-notes ./*
+          V="${{ needs.versao.outputs.v }}"
+          gh release create "v$V" --target "$GITHUB_SHA" --title "Cometa $V" --generate-notes ./*
