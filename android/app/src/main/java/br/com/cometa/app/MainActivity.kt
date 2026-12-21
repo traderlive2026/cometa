@@ -292,11 +292,15 @@ class MainActivity : Activity() {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
         menu.add(0, 100, 1, "Procurar atualização")
+        menu.add(0, 102, 1, "Detalhes da velocidade")
         menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
         setOnMenuItemClickListener {
             if (it.itemId == 100) Updater.check(this@MainActivity, true) { r ->
                 newVersion = r; if (r == null) { Hub.note = "Você já tem a versão mais nova"; Hub.detail = ""; Hub.good = true }; shown = ""; render()
-            } else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")
+            } else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
+                .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
+                .setPositiveButton("Fechar", null).show()
+            else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")
                 .setNegativeButton("Voltar", null).setPositiveButton("Esquecer") { _, _ ->
                     Store.forget(this@MainActivity, macs[it.itemId].hex); shortcuts()
                     if (Hub.hex == macs[it.itemId].hex) { Hub.note = null; Hub.stop() }

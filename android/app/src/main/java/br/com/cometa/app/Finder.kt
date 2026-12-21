@@ -84,6 +84,15 @@ object Net {
         }
     }
 
+    /** Faixa e velocidade combinada entre o celular e o roteador. */
+    @Suppress("DEPRECATION")
+    fun wifi(c: Context): String {
+        val i = runCatching { c.getSystemService(android.net.wifi.WifiManager::class.java).connectionInfo }.getOrNull()
+        if (i == null || i.linkSpeed <= 0) return "Wi-Fi: sem informação"
+        val band = when { i.frequency < 3000 -> "2,4 GHz"; i.frequency < 5925 -> "5 GHz"; else -> "6 GHz" }
+        return "Wi-Fi do celular: $band\nRecebe até ${i.rxLinkSpeedMbps} Mb/s, envia até ${i.txLinkSpeedMbps} Mb/s"
+    }
+
     fun dial(c: Context, host: InetAddress, port: Int, ms: Int): Socket {
         // Sem rede Wi-Fi listada o celular pode ser o próprio ponto de acesso: tenta a rota normal.
         val s = lan(c)?.socketFactory?.createSocket() ?: Socket()

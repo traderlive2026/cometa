@@ -36,7 +36,7 @@ class LinkService : Service() {
     private var dead = false
     private var received: String? = null
     private lateinit var wake: PowerManager.WakeLock
-    private lateinit var wifi: WifiManager.WifiLock
+    private var wifi: WifiManager.WifiLock? = null
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     private var lastTick = 0L; private var lastNote = 0L
     private var net: ConnectivityManager.NetworkCallback? = null
@@ -48,10 +48,10 @@ class LinkService : Service() {
             .apply { setShowBadge(false) })
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cometa:envio")
         wake.setReferenceCounted(false)
+        // Do Android 14 em diante só existe o modo de baixa latência, que pode reduzir a velocidade: melhor nenhum.
         @Suppress("DEPRECATION")
-        val mode = if (Build.VERSION.SDK_INT < 34) WifiManager.WIFI_MODE_FULL_HIGH_PERF else WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-        wifi = getSystemService(WifiManager::class.java).createWifiLock(mode, "cometa:envio")
-        wifi.setReferenceCounted(false)
+        if (Build.VERSION.SDK_INT < 34) wifi = getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cometa:envio").apply { setReferenceCounted(false) }
         Hub.stop = { off() }
         Hub.cancel = { link?.let { l -> val s = Hub.phase == Phase.SENDING; Thread { if (s) l.cancelSend() else l.cancelReceive() }.start() } }
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -139,7 +139,7 @@ class LinkService : Service() {
             Hub.main.post {
                 if (dead || g != gen) return@post
                 val p = if (sending) Phase.SENDING else Phase.RECEIVING
-                if (Hub.phase != p) { Hub.phase = p; Hub.meter.reset(); Hub.note = null; wake.acquire(30 * 60_000L); wifi.acquire() }
+                if (Hub.phase != p) { Hub.phase = p; Hub.meter.reset(); Hub.note = null; wake.acquire(30 * 60_000L); wifi?.acquire() }
                 Hub.file = name; Hub.index = index; Hub.count = count; Hub.done = done; Hub.total = total; Hub.meter.add(now, done)
                 Hub.tell()
                 if (now - lastNote > 700) { lastNote = now; refresh() }
@@ -149,6 +149,7 @@ class LinkService : Service() {
         override fun finished(sending: Boolean, ok: Int, count: Int, cancelled: Boolean) = Hub.main.post {
             if (dead || g != gen) return@post
             release()
+            link?.let { l -> Hub.report = report(if (sending) l.sent else l.got, sending) }
             Hub.phase = if (link?.open == true) Phase.ON else Phase.OFF
             Hub.good = ok == count && !cancelled
             Hub.note = when {
@@ -172,7 +173,12 @@ class LinkService : Service() {
         }
     }
 
-    private fun release() { if (wake.isHeld) wake.release(); if (wifi.isHeld) wifi.release() }
+    private fun report(c: Cost, sending: Boolean): String {
+        val (net, cpu, disk) = c.shares(); val (n, u) = speedText(c.average())
+        return (if (sending) "Último envio" else "Último recebimento") + ": média de $n $u\n\nOnde o tempo foi gasto:\nRede: $net%\nArmazenamento: $disk%\nCriptografia: $cpu%"
+    }
+
+    private fun release() { if (wake.isHeld) wake.release(); wifi?.let { if (it.isHeld) it.release() } }
     private fun drop() { gen++; val l = link; link = null; if (l != null) Thread { l.close() }.start(); Hub.phase = Phase.OFF }
 
     /** Fecha tudo de verdade. */

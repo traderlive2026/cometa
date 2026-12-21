@@ -19,6 +19,8 @@ object Hub {
     /** O serviço só fica ligado depois do envio se o app foi aberto pela pessoa. */
     var keep = false
     val meter = Meter()
+    /** Diagnóstico do último envio, para o menu "Detalhes da velocidade". */
+    var report = ""
     val watchers = LinkedHashSet<() -> Unit>()
     var stop: () -> Unit = {}
     var cancel: () -> Unit = {}

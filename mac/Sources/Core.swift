@@ -63,6 +63,16 @@ enum Crypt {
 
 // MARK: Socket
 
+#if canImport(Darwin)
+/// O padrão do Mac (128 KB) deixa o Wi-Fi rápido esperando. Pede 4 MB e, se o sistema recusar, menos.
+private func roomy(_ fd: Int32, _ what: Int32) {
+    for mb in [4, 2, 1] {
+        var n = Int32(mb * 1024 * 1024)
+        if setsockopt(fd, SOL_SOCKET, what, &n, 4) == 0 { return }
+    }
+}
+#endif
+
 final class Sock {
     private let fd: Int32
     private let lock = NSLock()
@@ -73,6 +83,7 @@ final class Sock {
         setsockopt(fd, Int32(IPPROTO_TCP), TCP_NODELAY, &on, 4)
         setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, 4)
         #if canImport(Darwin)
+        roomy(fd, SO_SNDBUF)
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
         // Celular que sumiu da rede é percebido em até uns 2 minutos, sem tráfego constante.
         var idle: Int32 = 90, every: Int32 = 10, tries: Int32 = 3
@@ -147,6 +158,9 @@ final class Listener {
         guard s >= 0 else { return nil }
         var on: Int32 = 1, off: Int32 = 0
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, 4)
+        #if canImport(Darwin)
+        roomy(s, SO_RCVBUF)  // Precisa vir antes da conexão; quem conecta herda.
+        #endif
         if v6 { setsockopt(s, Int32(IPPROTO_IPV6), IPV6_V6ONLY, &off, 4) }
         func tryBind(_ p: UInt16) -> Bool {
             var a = sockaddr_storage(); let n: Int

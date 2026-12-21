@@ -157,6 +157,14 @@ interface Events {
 }
 
 /** Conexão cifrada, usada nos dois sentidos ao mesmo tempo. Parada, não gasta processador. */
+/** Onde o tempo de um envio foi gasto: rede, cifra ou armazenamento. */
+class Cost {
+    @Volatile var net = 0L; @Volatile var cpu = 0L; @Volatile var disk = 0L; @Volatile var bytes = 0L; @Volatile var begin = System.nanoTime()
+    fun reset() { net = 0; cpu = 0; disk = 0; bytes = 0; begin = System.nanoTime() }
+    fun average() = if (bytes > 0) (bytes * 1e9 / (System.nanoTime() - begin).coerceAtLeast(1)).toLong() else -1L
+    fun shares(): Triple<Int, Int, Int> { val t = (net + cpu + disk).coerceAtLeast(1); return Triple((net * 100 / t).toInt(), (cpu * 100 / t).toInt(), (disk * 100 / t).toInt()) }
+}
+
 class Link(private val sock: Socket, private val inp: DataInputStream, private val out: OutputStream,
            sendKey: ByteArray, recvKey: ByteArray, private val sink: Sink, private val ev: Events) {
     private val sk = SecretKeySpec(sendKey, "AES"); private val rk = SecretKeySpec(recvKey, "AES")
@@ -170,6 +178,7 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
     @Volatile private var refused = false
     @Volatile var open = true; private set
     private var nextId = 1
+    val sent = Cost(); val got = Cost()
 
     fun start() {
         Thread({ readLoop() }, "cometa-le").start()
@@ -196,10 +205,13 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
     }
 
     private fun put(plain: ByteArray, n: Int) = synchronized(wire) {
+        val t0 = System.nanoTime()
         enc.init(Cipher.ENCRYPT_MODE, sk, nonce(sn++))
         val c = enc.doFinal(plain, 0, n, wire, 4)
         ByteBuffer.wrap(wire).putInt(c)
+        val t1 = System.nanoTime()
         out.write(wire, 0, 4 + c)
+        sent.cpu += t1 - t0; sent.net += System.nanoTime() - t1
     }
 
     private fun sendLoop() {
@@ -216,6 +228,7 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
         stopSend = false
         synchronized(gate) { waiting.clear(); okCount = 0 }
         val total = if (items.any { it.size < 0 }) -1L else items.sumOf { it.size }
+        sent.reset()
         put(1, ByteBuffer.allocate(12).putInt(items.size).putLong(total).array())
         val buf = ByteArray(CHUNK + 5); var done = 0L
         for ((i, it) in items.withIndex()) {
@@ -230,11 +243,11 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
             try {
                 it.open().use { s ->
                     while (!stopSend) {
-                        val n = s.read(buf, 5, CHUNK)
+                        val t0 = System.nanoTime(); val n = s.read(buf, 5, CHUNK); sent.disk += System.nanoTime() - t0
                         if (n < 0) break
                         if (n == 0) continue
                         try { put(buf, n + 5) } catch (e: Exception) { throw Broken(e) }
-                        done += n
+                        done += n; sent.bytes = done
                         ev.progress(true, it.name, i + 1, items.size, done, total)
                     }
                 }
@@ -252,33 +265,37 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
 
     private fun readLoop() {
         val cipher = ByteArray(MAX_FRAME); val b = ByteArray(MAX_FRAME); val bb = ByteBuffer.wrap(b)
-        var target: Target? = null; var cur = 0; var size = 0L; var got = 0L; var name = ""
+        var target: Target? = null; var cur = 0; var size = 0L; var part = 0L; var name = ""
         var count = 0; var index = 0; var total = 0L; var done = 0L; var saved = 0; var active = false
         var polite = false
         fun drop() { target?.let { runCatching { it.abort() } }; target = null }
         try {
             while (true) {
+                val t0 = System.nanoTime()
                 val len = inp.readInt()
                 if (len < 17 || len > MAX_FRAME) throw IOException("quadro inválido")
                 inp.readFully(cipher, 0, len)
+                val t1 = System.nanoTime()
                 dec.init(Cipher.DECRYPT_MODE, rk, nonce(rn++))
                 val n = dec.doFinal(cipher, 0, len, b, 0)
                 if (n < 1) throw IOException("quadro vazio")
+                got.net += t1 - t0; got.cpu += System.nanoTime() - t1
                 fun need(k: Int) { if (n < k) throw IOException("quadro curto") }
                 when (b[0].toInt()) {
-                    1 -> { need(13); drop(); refused = false; active = true
+                    1 -> { need(13); drop(); refused = false; active = true; got.reset()
                         count = bb.getInt(1); total = bb.getLong(5); index = 0; done = 0; saved = 0 }
                     2 -> { need(14); drop()
-                        cur = bb.getInt(1); size = bb.getLong(5); got = 0; index++
+                        cur = bb.getInt(1); size = bb.getLong(5); part = 0; index++
                         name = String(b, 13, n - 13)
                         if (!refused) target = runCatching { sink.create(cleanName(name), size) }.getOrNull()
                         if (!refused) ev.progress(false, name, index, count, done, total) }
-                    3 -> { need(5); val k = n - 5; got += k; done += k
+                    3 -> { need(5); val k = n - 5; part += k; done += k; got.bytes = done; val t2 = System.nanoTime()
                         if (bb.getInt(1) == cur) target?.let { try { it.write(b, 5, k) } catch (e: Exception) { drop() } }
+                        got.disk += System.nanoTime() - t2
                         if (!refused) ev.progress(false, name, index, count, done, total) }
                     4 -> { need(6); val t = target; target = null; var ok = false
                         if (t != null) {
-                            if (b[5] == 0.toByte() && (size < 0 || got == size)) ok = runCatching { t.commit() }.isSuccess
+                            if (b[5] == 0.toByte() && (size < 0 || part == size)) ok = runCatching { t.commit() }.isSuccess
                             if (!ok) runCatching { t.abort() }
                         }
                         if (ok) saved++
