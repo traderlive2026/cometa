@@ -35,6 +35,4 @@ object Store {
 
     fun last(c: Context): String? = p(c).getString("ultimo", null)
     fun last(c: Context, hex: String) = p(c).edit().putString("ultimo", hex).apply()
-    fun checked(c: Context): Long = p(c).getLong("atualizacao", 0)
-    fun checked(c: Context, t: Long) = p(c).edit().putLong("atualizacao", t).apply()
 }

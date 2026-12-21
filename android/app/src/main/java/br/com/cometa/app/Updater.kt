@@ -10,7 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Atualização pelo GitHub Releases. Só consulta quando o app é aberto, no máximo a cada 12 horas.
+ * Atualização pelo GitHub Releases. Só consulta quando a pessoa toca em "Procurar atualização": nada roda sozinho.
  * O Android recusa sozinho qualquer versão que não tenha a mesma assinatura desta.
  */
 object Updater {
@@ -32,10 +32,8 @@ object Updater {
      * Pergunta pela página comum do GitHub, que redireciona para a versão mais nova.
      * A API tem limite de 60 consultas por hora por internet, e muita gente divide o mesmo endereço.
      */
-    fun check(c: Context, now: Boolean, result: (new: Release?, reached: Boolean) -> Unit) {
-        val app = c.applicationContext
-        if (BuildConfig.REPO.isEmpty()) { if (now) result(null, false); return }
-        if (!now && System.currentTimeMillis() - Store.checked(app) < 12 * 3600_000L) return
+    fun check(result: (new: Release?, reached: Boolean) -> Unit) {
+        if (BuildConfig.REPO.isEmpty()) { result(null, false); return }
         Thread {
             val base = "https://github.com/${BuildConfig.REPO}/releases"
             val v = runCatching {
@@ -43,9 +41,8 @@ object Updater {
                 h.requestMethod = "HEAD"; h.instanceFollowRedirects = false; h.useCaches = false; h.connectTimeout = 8000; h.readTimeout = 15000
                 try { h.responseCode; h.getHeaderField("Location")?.substringAfterLast("/tag/v", "")?.takeIf { VERSION.matches(it) } } finally { h.disconnect() }
             }.getOrNull()
-            if (v != null) Store.checked(app, System.currentTimeMillis())
             val r = if (v != null && newer(v, BuildConfig.VERSION_NAME)) Release(v, "$base/download/v$v/Cometa-$v.apk") else null
-            if (now || r != null) Hub.main.post { result(r, v != null) }
+            Hub.main.post { result(r, v != null) }
         }.start()
     }
     private val VERSION = Regex("\\d+(\\.\\d+){1,2}")

@@ -7,7 +7,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var panel = PhonePanel(hub)
     private var hidden = false
     private var asking: (Pairing, NSAlert)?
-    private var update: Updater.Release?
     private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -27,10 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tell("O Cometa está na barra de menus", "Abra o Cometa no celular, na mesma rede Wi-Fi, e toque neste Mac.\n\nQuando os dois estiverem conectados, o celular aparece no canto da tela: é só soltar os arquivos em cima dele.")
         }
         Updater.clean()
-        check(quiet: true)
-        // Uma consulta por dia; o sistema escolhe a melhor hora e junta com outras tarefas.
-        let t = Timer(timeInterval: 24 * 3600, target: self, selector: #selector(daily), userInfo: nil, repeats: true)
-        t.tolerance = 3 * 3600; RunLoop.main.add(t, forMode: .common)
     }
 
     private func refresh() {
@@ -77,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; i.state = on ? .on : .off; i.tag = tag
             (menu ?? m).addItem(i)
         }
-        if let u = update { add("Atualizar para a versão \(u.version)", #selector(install)); m.addItem(.separator()) }
         if let p = hub.phone {
             add("Conectado: \(p.name)", nil)
             add(hidden ? "Mostrar o celular na tela" : "Esconder o celular da tela", #selector(toggle))
@@ -110,18 +104,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Atualização
 
-    @objc private func checkNow() { check(quiet: false) }
-    @objc private func daily() { check(quiet: true) }
-    private func check(quiet: Bool) {
+    /// Só quando a pessoa pede: nada consulta a internet sozinho.
+    @objc private func checkNow() {
         Updater.check(version) { [weak self] r, reached in
             guard let self else { return }
-            if let r { self.update = r; if !quiet { self.install() } }
-            else if !quiet && !reached { self.tell("Não consegui verificar", "Veja a internet e tente de novo em alguns minutos.") }
-            else if !quiet { self.tell("Nenhuma atualização encontrada", "Você está na versão \(self.version).") }
+            if let r { self.install(r) }
+            else if !reached { self.tell("Não consegui verificar", "Veja a internet e tente de novo.") }
+            else { self.tell("Nenhuma atualização encontrada", "Você está na versão \(self.version).") }
         }
     }
-    @objc private func install() {
-        guard let u = update else { return }
+    private func install(_ u: Updater.Release) {
         if case .busy = hub.state { tell("Há um envio em andamento", "Atualize quando ele terminar."); return }
         Updater.install(u) { [weak self] e in self?.tell("Não deu para atualizar", e) }
     }

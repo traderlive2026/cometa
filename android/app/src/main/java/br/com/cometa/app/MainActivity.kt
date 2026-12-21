@@ -86,7 +86,6 @@ class MainActivity : Activity() {
         finder = Finder(this) { l -> found = l; auto(); render() }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        if (b == null) Updater.check(this, false) { r, _ -> newVersion = r; shown = ""; render() }
     }
 
     override fun onStart() {
@@ -238,9 +237,7 @@ class MainActivity : Activity() {
             }
         }
         newVersion?.let { v ->
-            if (!moving && state != "codigo") add(if (updating) "Atualizando…" else "Atualizar para a versão ${v.version}", !updating && state != "ligado") {
-                if (!updating) { updating = true; render(); Updater.install(this, v) { err -> updating = false; Hub.note = "Não deu para atualizar"; Hub.detail = err; render() } }
-            }
+            if (!moving && state != "codigo") add("Atualizando para a versão ${v.version}…", false) {}
         }
         head.visibility = if (head.text.isEmpty()) View.GONE else View.VISIBLE
         text.visibility = if (text.text.isEmpty()) View.GONE else View.VISIBLE
@@ -288,6 +285,13 @@ class MainActivity : Activity() {
         if (uris.isNotEmpty() && hex.isNotEmpty()) Hub.send(this, hex, uris)
     }
 
+    /** Atualizar fecha o app, então não pode ser no meio de um envio. */
+    private fun canUpdate(): Boolean {
+        val busy = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
+        if (busy) android.widget.Toast.makeText(this, "Atualize quando o envio terminar.", android.widget.Toast.LENGTH_LONG).show()
+        return !busy && !updating
+    }
+
     private fun options(v: View) = PopupMenu(this, v, Gravity.END).apply {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
@@ -295,12 +299,19 @@ class MainActivity : Activity() {
         menu.add(0, 102, 1, "Detalhes da velocidade")
         menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
         setOnMenuItemClickListener {
-            if (it.itemId == 100) Updater.check(this@MainActivity, true) { r, reached ->
-                newVersion = r; if (r == null) {
+            if (it.itemId == 100) { if (canUpdate()) { updating = true; Updater.check { r, reached ->
+                updating = false
+                if (r != null && canUpdate()) {
+                    updating = true; newVersion = r
+                    Updater.install(this@MainActivity, r) { err ->
+                        updating = false; newVersion = null; Hub.note = "Não deu para atualizar"; Hub.detail = err; Hub.good = false; shown = ""; render()
+                    }
+                } else if (r == null) {
                     Hub.note = if (reached) "Você já tem a versão mais nova" else "Não consegui verificar"
                     Hub.detail = if (reached) "" else "Veja a internet e tente de novo."; Hub.good = reached
-                }; shown = ""; render()
-            } else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
+                }
+                shown = ""; render()
+            } } } else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
                 .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
                 .setPositiveButton("Fechar", null).show()
             else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")
