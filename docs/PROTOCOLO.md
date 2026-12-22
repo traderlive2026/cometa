@@ -37,3 +37,10 @@ Depois disso todo quadro é AES-256-GCM (texto cifrado + tag de 16), com nonce `
 | 5 RECEBIDO | `u32` id, `u8` 0 = gravado, 1 = erro |
 | 6 CANCELAR | `u8` 1 = quem envia, 2 = quem recebe |
 | 7 TCHAU | conexão encerrada de propósito |
+| 8 PEDIR | computador → celular: `u32` pedido, `u8` operação, JSON |
+| 9 RESPOSTA | `u32` pedido, `u8` 0 = certo, 1 = falta liberar no celular, 2 = erro; conteúdo |
+| 10 OLHE | o celular avisa que vale a pena pedir de novo |
+
+Operações do PEDIR (caminhos relativos ao armazenamento comum): 1 abrir pasta `{p,o}`, 2 galeria `{o}`, 3 miniatura JPEG `{p,i,m,z}`,
+4 puxar `{i:[{k,p}]}`. O que foi puxado volta como um LOTE normal, com o nome `\u0001k\u0001nome` quando `k` > 0.
+Na outra direção, `\u0001pasta\u0001nome` grava na pasta do celular que estava aberta. Quem não conhece um tipo o ignora.

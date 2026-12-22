@@ -232,7 +232,7 @@ class MainActivity : Activity() {
             "ligado" -> {
                 if (done) say(Hub.note!!, Hub.detail)
                 else if (Hub.wantFiles) {
-                    say("Mostrar fotos e arquivos no Mac?", "O Mac só vê enquanto estiver conectado. É só esta vez.")
+                    say("Mostrar fotos e arquivos no Mac?", "Só enquanto estiver conectado. Você libera uma vez.")
                     add("Liberar", true) { Browse.request(this) }; add("Agora não", false) { Hub.wantFiles = false; Hub.tell() }
                 } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
