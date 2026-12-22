@@ -23,6 +23,7 @@ MainActor.assumeIsolated {
             hub.pull("Documentos", dir: true, to: out.appendingPathComponent("Docs")) { print("puxou pasta", $0 == nil) }
             hub.pull("naoexiste", dir: false, to: out.appendingPathComponent("x")) { print("inexistente falha", $0 != nil) }
             hub.pull("Vazia", dir: true, to: out.appendingPathComponent("Vazia")) { print("pasta vazia", $0 == nil) } }
+        at(10) { hub.state = .busy(Progress(sending: false, name: "Vídeo da viagem de férias.mp4", index: 1, count: 1, done: 64, total: 100)); shot("6-copiando"); hub.state = .idle }
         at(11) { hub.send([out.appendingPathComponent("puxada.jpg")], into: "Documentos") }
         at(14) { panel.toggle(); shot("5-pequeno de novo"); hub.link?.close(); exit(0) }
     }

@@ -131,21 +131,23 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     override func layout() {
         super.layout()
         let w = bounds.width, half = (min(w, 300) - 8) / 2, x = (w - min(w, 300)) / 2
-        photosTab.frame = NSRect(x: x + 4, y: 34, width: half, height: 26); filesTab.frame = NSRect(x: x + 4 + half, y: 34, width: half, height: 26)
-        back.frame = NSRect(x: 0, y: 70, width: 78, height: 24)
-        let top: CGFloat = files && !path.isEmpty ? 100 : 72
-        scroll.frame = NSRect(x: 0, y: top, width: w, height: max(0, bounds.height - top - 38))
-        stop.frame = NSRect(x: w - 84, y: bounds.height - 30, width: 84, height: 24)
+        // Os botões ficam sempre embaixo, como no app do celular.
+        let tabs = bounds.height - 36
+        photosTab.frame = NSRect(x: x + 4, y: tabs + 4, width: half, height: 28); filesTab.frame = NSRect(x: x + 4 + half, y: tabs + 4, width: half, height: 28)
+        back.frame = NSRect(x: 0, y: 34, width: 78, height: 24)
+        let top: CGFloat = files && !path.isEmpty ? 66 : 36
+        scroll.frame = NSRect(x: 0, y: top, width: w, height: max(0, bounds.height - top - 72))
+        stop.frame = NSRect(x: w - 84, y: bounds.height - 66, width: 84, height: 24)
         flow.invalidateLayout()
     }
     override func draw(_ r: NSRect) {
         let w = bounds.width
         Look.write(hub.phone?.name ?? "", 14, Look.text, .medium, in: NSRect(x: 34, y: 5, width: w - 68, height: 20))
-        let p = NSBezierPath(roundedRect: NSRect(x: (w - min(w, 300)) / 2 + 0.5, y: 30.5, width: min(w, 300) - 1, height: 33), xRadius: 16.5, yRadius: 16.5)
+        let p = NSBezierPath(roundedRect: NSRect(x: (w - min(w, 300)) / 2 + 0.5, y: bounds.height - 35.5, width: min(w, 300) - 1, height: 35), xRadius: 17.5, yRadius: 17.5)
         Look.gold.withAlphaComponent(0.45).setStroke(); p.stroke()
-        if files && !path.isEmpty { Look.write((path as NSString).lastPathComponent, 13, Look.gold, .medium, in: NSRect(x: 84, y: 73, width: w - 168, height: 18)) }
+        if files && !path.isEmpty { Look.write((path as NSString).lastPathComponent, 13, Look.gold, .medium, in: NSRect(x: 84, y: 37, width: w - 168, height: 18)) }
         if items.isEmpty { Look.write(note, 13, Look.soft, .regular, in: NSRect(x: 14, y: bounds.midY - 30, width: w - 28, height: 90)) }
-        let y = bounds.height - 26
+        let y = bounds.height - 62
         switch hub.state {
         case .busy(let g):
             let f = g.total > 0 ? min(1, CGFloat(g.done) / CGFloat(g.total)) : 0
@@ -153,7 +155,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
             Look.gold.withAlphaComponent(0.2).setFill(); NSRect(x: 0, y: y + 15, width: w - 94, height: 2).fill()
             Look.gold.setFill(); NSRect(x: 0, y: y + 15, width: (w - 94) * f, height: 2).fill()
         case .done(let a, let b, _): Look.write(b.isEmpty ? a : "\(a) · \(b)", 12, Look.gold, .medium, in: NSRect(x: 0, y: y, width: w, height: 17))
-        case .idle: Look.write("Arraste para uma pasta do Mac, ou solte arquivos aqui", 11, Look.soft, .regular, in: NSRect(x: 0, y: y, width: w, height: 16))
+        case .idle: Look.write("Arraste para o Mac ou solte aqui", 11, Look.soft, .regular, in: NSRect(x: 0, y: y, width: w, height: 16))
         }
     }
     func update() { if case .busy = hub.state { stop.isHidden = false } else { stop.isHidden = true }; needsDisplay = true }
