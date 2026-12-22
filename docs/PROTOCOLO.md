@@ -1,6 +1,6 @@
 # Protocolo Cometa v1
 
-O mesmo protocolo vale para Android, Mac e (depois) Windows. Quem é encontrado escuta, quem toca conecta. O computador só escuta; o Android faz os dois papéis, e só com o app na tela.
+O mesmo protocolo vale para Android, Mac e (depois) Windows. Quem é encontrado escuta, quem toca conecta. O computador escuta sempre e só procura com a janela **Dispositivos por perto** aberta; o Android faz os dois papéis só com o app na tela.
 
 - **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex), `nome` e `tipo` (`mac`, `pc`, `cel`, `tab`, `tv`; sem ele, `mac`).
 - **Transporte:** uma única conexão TCP na rede local, usada nos dois sentidos.
@@ -26,6 +26,8 @@ O compromisso `h(pkC nC)` do passo 1 impede que alguém no meio procure chaves q
 4. Chaves da sessão: `HKDF(ecdh + chave, salt=T, "c2s" | "s2c", 32)`
 
 Depois disso todo quadro é AES-256-GCM (texto cifrado + tag de 16), com nonce `00000000` + contador `u64` por sentido.
+
+Um computador que vai até outro computador usa `03` no lugar de `02` (o resto é igual): a conexão serve só para entregar arquivos e não vira o “celular conectado” de quem recebe.
 
 ## Mensagens
 | Tipo | Conteúdo |
