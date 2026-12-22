@@ -60,7 +60,7 @@ jobs:
       - shell: powershell
         run: |
           ./windows/montar.ps1 -Versao "${{ needs.versao.outputs.v }}" -Repo "$env:GITHUB_REPOSITORY"
-          Copy-Item windows/saida/Cometa.exe "Cometa-${{ needs.versao.outputs.v }}-windows.exe"
+          Copy-Item "$env:GITHUB_WORKSPACE/windows/saida/Cometa.exe" "$env:GITHUB_WORKSPACE/Cometa-${{ needs.versao.outputs.v }}-windows.exe"
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: "Cometa-*-windows.exe", if-no-files-found: error }
   publicar:
