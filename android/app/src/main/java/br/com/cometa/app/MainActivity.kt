@@ -361,9 +361,10 @@ class MainActivity : Activity() {
                 if (r != null && canUpdate()) {
                     updating = true; newVersion = r
                     Updater.install(this@MainActivity, r) { err ->
-                        updating = false; newVersion = null; Hub.note = "Não deu para atualizar"; Hub.detail = err; Hub.good = false; shown = ""; render()
+                        updating = false; newVersion = null; Hub.note = if (err.isEmpty()) null else "Não deu para atualizar"; Hub.detail = err; Hub.good = false; shown = ""; render()
                     }
                 } else if (r == null) {
+                    Updater.clean(applicationContext)
                     Hub.note = if (reached) "Você já tem a versão mais nova" else "Não consegui verificar"
                     Hub.detail = if (reached) "" else "Veja a internet e tente de novo."; Hub.good = reached
                 }

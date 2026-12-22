@@ -2,10 +2,12 @@ package br.com.cometa.app
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.provider.MediaStore
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -47,9 +49,57 @@ object Updater {
     }
     private val VERSION = Regex("\\d+(\\.\\d+){1,2}")
 
+    private const val APK = "Cometa-atualizacao.apk"
+    private var last: Release? = null
+    private fun classic() = Build.VERSION.SDK_INT >= 29 &&
+        listOf("xiaomi", "redmi", "poco").any { it == Build.MANUFACTURER.lowercase() || it == Build.BRAND.lowercase() }
+
+    /** Apaga o pacote da atualização anterior. */
+    fun clean(c: Context) {
+        if (Build.VERSION.SDK_INT >= 29) runCatching {
+            c.contentResolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "_display_name LIKE 'Cometa-atualizacao%'", null)
+        }
+    }
+
+    fun install(c: Context, r: Release, fail: (String) -> Unit) { failed = fail; last = r; if (classic()) byHand(c, r) else direct(c, r) }
+
+    /** Outro caminho, para quem recusa o direto (Xiaomi, por exemplo): baixa e abre o instalador do Android. */
+    @android.annotation.TargetApi(29)
+    fun byHand(c: Context, r: Release) {
+        val app = c.applicationContext
+        Thread {
+            try {
+                clean(app)
+                val q = app.contentResolver; val type = "application/vnd.android.package-archive"
+                val u = q.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, APK); put(MediaStore.MediaColumns.MIME_TYPE, type); put(MediaStore.MediaColumns.IS_PENDING, 1)
+                })!!
+                val web = open(r.url)
+                val n = q.openOutputStream(u)!!.use { o -> web.inputStream.use { it.copyTo(o, 1 shl 16) } }
+                if (web.contentLengthLong > 0 && n != web.contentLengthLong) throw java.io.IOException("veio pela metade")
+                q.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                val i = Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // Acesso fixo: o instalador troca de tela antes de ler e perderia o acesso comum.
+                app.packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.distinct()
+                    .forEach { runCatching { app.grantUriPermission(it, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+                Hub.main.post {
+                    runCatching { app.startActivity(i) }
+                        .onSuccess { failed?.invoke(""); failed = null }
+                        .onFailure { report("Abra o arquivo $APK na pasta Downloads.") }
+                }
+            } catch (e: Exception) { report("Verifique a internet e tente de novo.") }
+        }.start()
+    }
+    /** O caminho direto foi recusado: tenta o outro uma vez. */
+    fun refused(c: Context, status: Int) {
+        val r = last; last = null
+        if (r != null && Build.VERSION.SDK_INT >= 29 && status != PackageInstaller.STATUS_FAILURE_ABORTED) byHand(c, r)
+        else report(if (status == PackageInstaller.STATUS_FAILURE_ABORTED) "A instalação foi cancelada." else "O Android não aceitou (motivo $status).")
+    }
+
     /** Baixa direto para o instalador do Android, sem guardar cópia. */
-    fun install(c: Context, r: Release, fail: (String) -> Unit) {
-        val app = c.applicationContext; failed = fail
+    private fun direct(c: Context, r: Release) {
+        val app = c.applicationContext
         Thread {
             try {
                 val web = open(r.url); val size = web.contentLengthLong
@@ -78,7 +128,7 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION ->
                 i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             PackageInstaller.STATUS_SUCCESS -> {}
-            else -> Updater.report("O Android não aceitou a instalação.")
+            else -> Updater.refused(c, i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE))
         }
     }
 }
