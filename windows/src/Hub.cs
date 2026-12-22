@@ -105,13 +105,15 @@ namespace Cometa
             Listener.Run(sock =>
             {
                 Incoming inc;
-                try { inc = Wire.Accept(sock, me, Name, id => Store.Find(id)); } catch (Exception) { sock.Close(); return; }
+                try { inc = Wire.Accept(sock, me, Name, Known); } catch (Exception) { sock.Close(); return; }
                 if (inc.Pairing != null)
                 {
                     var p = inc.Pairing;
                     Post(() => AskPair(p));
+                    expect = p.Peer.Id;
                     var ok = p.Wait();
                     if (ok != null) Store.Save(ok);
+                    expect = null;
                     Post(() => PairDone(p, ok != null));
                 }
                 else if (inc.Delivery) Post(() => Receive(inc.Link));
@@ -119,6 +121,19 @@ namespace Cometa
             });
             Mdns = new Mdns(me, Name, Listener.Port);
             Mdns.Start();
+        }
+
+        /// Quem acabou de ser autorizado conecta no mesmo instante: espera a gravação terminar.
+        volatile byte[] expect;
+        Peer Known(byte[] id)
+        {
+            for (int n = 0; ; n++)
+            {
+                var p = Store.Find(id);
+                var e = expect;
+                if (p != null || n >= 50 || e == null || !B.Same(e, id)) return p ?? Store.Find(id);
+                Thread.Sleep(100);
+            }
         }
 
         void Attach(Link k, Peer p)
