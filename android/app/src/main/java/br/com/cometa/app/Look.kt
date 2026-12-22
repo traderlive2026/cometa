@@ -95,24 +95,27 @@ class Rings(c: Context) : View(c) {
             intArrayOf(0xFF5A432A.toInt(), 0xFF35281A.toInt(), 0xFF15110D.toInt(), 0x00070707), floatArrayOf(0f, .22f, .55f, 1f), Shader.TileMode.CLAMP)
     }
 
+    /** Em tela estreita os anéis diminuem juntos: o de fora sempre cabe, com margem. */
+    fun fit(dp: Float) = context.dp(dp) * min(1f, (width / 2f - context.dp(16f)) / context.dp(186f))
+
     override fun onDraw(g: Canvas) {
         val x = width / 2f; val y = height * cy
         g.drawColor(0xFF070707.toInt()); g.drawPaint(glow)
-        for (i in radii.indices) if (progress < 0 || i < 2) { line.color = gold(alphas[i]); g.drawCircle(x, y, context.dp(radii[i]), line) }
+        for (i in radii.indices) if (progress < 0 || i < 2) { line.color = gold(alphas[i]); g.drawCircle(x, y, fit(radii[i]), line) }
         if (progress >= 0) {
-            val r = context.dp(128f); box.set(x - r, y - r, x + r, y + r)
+            val r = fit(128f); box.set(x - r, y - r, x + r, y + r)
             g.drawArc(box, -90f, 360f * progress, false, arc)
             gauge(g, x, y)
         } else if (pulse && isShown) {
             val t = (android.os.SystemClock.uptimeMillis() % 2800) / 2800f
-            line.color = gold(.5f * (1 - t)); g.drawCircle(x, y, context.dp(36f + 170f * t), line)
+            line.color = gold(.5f * (1 - t)); g.drawCircle(x, y, fit(36f + 150f * t), line)
             postInvalidateDelayed(33)
         }
     }
 
     /** Velocímetro no anel de fora: os pontos acendem com a velocidade; todos acesos em 120 MB/s. */
     private fun gauge(g: Canvas, x: Float, y: Float) {
-        val r = min(context.dp(186f), x - context.dp(8f))
+        val r = fit(186f)
         line.color = gold(.26f); box.set(x - r, y - r, x + r, y + r); g.drawArc(box, 135f, 270f, false, line)
         val lit = if (speed <= 0) 0 else (sqrt(speed / 120e6) * DOTS).toInt().coerceIn(1, DOTS)
         for (i in 0 until DOTS) {

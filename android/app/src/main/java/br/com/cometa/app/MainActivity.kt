@@ -230,8 +230,9 @@ class MainActivity : Activity() {
 
     private fun build(state: String) {
         val moving = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
-        val center = if (state == "procurando" || state == "achou" || state == "parado") .47f else .42f
-        rings.set(center, if (state == "achou") WIDE else BASE, if (state == "achou") WIDE_A else BASE_A)
+        // Os mesmos anéis, na mesma altura, em todas as telas.
+        val center = CENTER
+        rings.set(center, BASE, BASE_A)
         if (!moving) { rings.progress = -1f; rings.speed = -1; lastSpeed = 0 }
         rings.pulse = state == "procurando" || state == "ligando" || state == "autorizando"
         percent.visibility = if (moving || state == "codigo") View.VISIBLE else View.GONE
@@ -258,7 +259,7 @@ class MainActivity : Activity() {
         when (state) {
             "procurando" -> say(Hub.note ?: "", if (Hub.note != null) Hub.detail else "Abra o Cometa no outro aparelho, no mesmo Wi-Fi.")
             "parado" -> { say(Hub.note ?: "", if (Hub.note != null) Hub.detail else ""); add("Buscar dispositivos", true) { search() } }
-            "achou" -> { say(Hub.note ?: "", if (Hub.note != null) Hub.detail else ""); place(150f, .47, 84) }
+            "achou" -> { say(Hub.note ?: "", if (Hub.note != null) Hub.detail else ""); place(62) }
             "autorizando" -> say("Confirme também no outro aparelho", "Falta ele responder.")
             "codigo" -> {
                 percent.text = pairing!!.code.let { it.take(3) + " " + it.drop(3) }
@@ -268,7 +269,7 @@ class MainActivity : Activity() {
             "ligando" -> say("", "")
             "SENDING", "RECEIVING" -> { say(Hub.file, ""); add("Cancelar", false) { Hub.cancel() } }
             "ligado" -> {
-                place(128f, .42, 56)
+                place(56)
                 if (done) say(Hub.note!!, Hub.detail)
                 else if (Hub.wantFiles) {
                     say("Mostrar fotos e arquivos no Mac?", "Só enquanto estiver conectado. Você libera uma vez.")
@@ -298,12 +299,11 @@ class MainActivity : Activity() {
     }
 
     /** Coloca os aparelhos em volta, no anel do meio. */
-    private fun place(ring: Float, center: Double, big: Int) {
-        val r = dp(ring).toDouble(); val x = root.width / 2.0; val y = root.height * center
+    private fun place(size0: Int) {
+        val r = rings.fit(128f).toDouble(); val x = root.width / 2.0; val y = root.height * CENTER.toDouble(); val size = rings.fit(size0.toFloat()).toInt()
         val mine = Store.macs(this).map { it.hex }
         others().take(5).forEachIndexed { i, f ->
             val a = Math.toRadians(doubleArrayOf(-90.0, 150.0, 30.0, 210.0, -30.0)[i])
-            val size = if (i == 0) dp(big) else dp(minOf(big, 62))
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
                 addView(disc(Net.icon(f.kind), size, if (f.hex in mine || i == 0) GOLD else ICON, size / 4), LinearLayout.LayoutParams(size, size))
@@ -384,7 +384,6 @@ class MainActivity : Activity() {
     }.show()
 
     private companion object {
-        val BASE = floatArrayOf(71f, 128f, 186f); val BASE_A = floatArrayOf(.55f, .34f, .16f)
-        val WIDE = floatArrayOf(71f, 150f, 226f); val WIDE_A = floatArrayOf(.55f, .4f, .16f)
+        val BASE = floatArrayOf(71f, 128f, 186f); val BASE_A = floatArrayOf(.55f, .4f, .24f); const val CENTER = .44f
     }
 }
