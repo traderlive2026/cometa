@@ -1,6 +1,5 @@
 # Lançar uma versão: mude "versao=" em android/gradle.properties e envie para a main.
-# Sai sozinho para todo mundo pelo GitHub Releases. Para o Windows, basta somar um job
-# "windows" que envie Cometa-<versão>-windows.zip como artefato: a assinatura e a publicação já valem para ele.
+# Sai sozinho para todo mundo pelo GitHub Releases: Android, Mac e Windows.
 name: Lançar versão
 on:
   push:
@@ -52,8 +51,20 @@ jobs:
       - run: VERSAO="${{ needs.versao.outputs.v }}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: "mac/saida/Cometa-*-mac.zip", if-no-files-found: error }
+  windows:
+    needs: versao
+    if: needs.versao.outputs.nova == 'sim'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          ./windows/montar.ps1 -Versao "${{ needs.versao.outputs.v }}" -Repo "$env:GITHUB_REPOSITORY"
+          Copy-Item windows/saida/Cometa.exe "Cometa-${{ needs.versao.outputs.v }}-windows.exe"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "Cometa-*-windows.exe", if-no-files-found: error }
   publicar:
-    needs: [versao, android, mac]
+    needs: [versao, android, mac, windows]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
@@ -67,7 +78,7 @@ jobs:
         run: |
           printf %s "$CHAVE" | base64 -d > /tmp/chave.pem
           cd pacotes
-          for z in *.zip; do openssl pkeyutl -sign -rawin -inkey /tmp/chave.pem -in "$z" -out "$z.sig"; done
+          for z in *.zip *.exe; do openssl pkeyutl -sign -rawin -inkey /tmp/chave.pem -in "$z" -out "$z.sig"; done
           rm /tmp/chave.pem
           V="${{ needs.versao.outputs.v }}"
           gh release create "v$V" --target "$GITHUB_SHA" --title "Cometa $V" --generate-notes ./*

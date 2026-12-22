@@ -19,3 +19,9 @@ Manda arquivos entre Android e Mac pela rede local, direto, sem nuvem.
 O GitHub monta tudo. No app, **Procurar atualização** baixa e instala a versão nova; nada é consultado sozinho. **O repositório precisa ser público** para os apps enxergarem as versões.
 
 A pasta `chaves/` nunca vai para o GitHub. Sem ela não dá mais para atualizar quem já instalou: guarde uma cópia.
+
+## Windows
+
+Baixe o `Cometa-<versão>-windows.exe` na página de versões e abra. Ele se instala sozinho e fica perto do relógio.
+Na primeira vez, o Windows pode avisar que o programa é de um autor desconhecido (**Mais informações > Executar assim mesmo**)
+e perguntar sobre o firewall (**Permitir acesso**). Feito para Windows 10 e 11; não precisa instalar mais nada.

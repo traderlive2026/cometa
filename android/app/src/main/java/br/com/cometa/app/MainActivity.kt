@@ -272,7 +272,7 @@ class MainActivity : Activity() {
                 place(56)
                 if (done) say(Hub.note!!, Hub.detail)
                 else if (Hub.wantFiles) {
-                    say("Mostrar fotos e arquivos no Mac?", "Só enquanto estiver conectado. Você libera uma vez.")
+                    say("Mostrar fotos e arquivos no computador?", "Só enquanto estiver conectado. Você libera uma vez.")
                     add("Liberar", true) { Browse.request(this) }; add("Agora não", false) { Hub.wantFiles = false; Hub.tell() }
                 } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
@@ -351,7 +351,7 @@ class MainActivity : Activity() {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
         menu.add(0, 104, 1, "Buscar dispositivos")
-        menu.add(0, 103, 1, "Acesso do Mac aos arquivos")
+        menu.add(0, 103, 1, "Acesso do computador aos arquivos")
         menu.add(0, 100, 1, "Procurar atualização")
         menu.add(0, 102, 1, "Detalhes da velocidade")
         menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
