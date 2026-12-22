@@ -8,7 +8,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "br.com.cometa.app"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 36
         versionName = versao
         versionCode = versao.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }

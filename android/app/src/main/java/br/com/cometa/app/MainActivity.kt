@@ -40,8 +40,22 @@ class MainActivity : Activity() {
     private var newVersion: Updater.Release? = null; private var updating = false
     private var shown = ""; private var low = 0; private var lastSpeed = 0L
     private val tick = Runnable { render() }
-    /** Depois de tocar em Desligar, não reconecta sozinho até a pessoa pedir. */
-    private var manual = false
+    private lateinit var beacon: Beacon
+    private val tv by lazy { Net.isTv(this) }
+    /** Com o app na tela, procura e aparece para os outros; sem achar ninguém em 5 minutos, para tudo. */
+    private var awake = false; private var onScreen = false
+    private val rest = Runnable { if (pairing != null || pairBusy) nap() else { awake = false; found = emptyList(); render() } }
+    private fun nap() { root.removeCallbacks(rest); root.postDelayed(rest, 5 * 60_000L) }
+    private fun search() { awake = true; Hub.note = null; nap(); render() }
+    private fun others() = found.filter { Hub.phase == Phase.OFF || it.hex != Hub.hex }
+
+    /** Na TV a tela é baixa: tudo encolhe um pouco para caber igual ao celular. */
+    override fun attachBaseContext(c: android.content.Context) {
+        if (!Net.isTv(c)) return super.attachBaseContext(c)
+        val k = android.content.res.Configuration(c.resources.configuration)
+        k.densityDpi = (c.resources.displayMetrics.heightPixels * 160 / 720).coerceAtLeast(120)
+        super.attachBaseContext(c.createConfigurationContext(k))
+    }
     private val watch: () -> Unit = { render() }
 
     private fun at(w: Int, h: Int, gravity: Int, top: Int = 0, bottom: Int = 0, side: Int = 0) =
@@ -49,6 +63,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        if (!tv) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (b == null) Hub.manual = false
         rings = Rings(this)
         title = label(22f, TEXT, bold = true); sub = label(15f, GOLD).apply { letterSpacing = .16f; isAllCaps = true }
         percent = label(72f, TEXT, thin = true); core = disc(R.drawable.i_envia, dp(72), ICON, dp(16))
@@ -64,13 +80,14 @@ class MainActivity : Activity() {
             addView(head); addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
             addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
         }
+        if (tv) glow(menu)
         root = FrameLayout(this).apply {
             addView(rings, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(devices, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(percent, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP)); addView(core, at(dp(72), dp(72), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
             addView(title, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(60))); addView(sub, at(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP, side = dp(12)))
             addView(menu, at(dp(48), dp(48), Gravity.TOP or Gravity.END, side = dp(8)))
-            addView(words, at(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM, side = dp(24)))
+            addView(words, at(minOf(resources.displayMetrics.widthPixels - dp(48), dp(420)), WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
         setContentView(root)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
@@ -83,7 +100,15 @@ class MainActivity : Activity() {
             i
         }
         root.addOnLayoutChangeListener { _, l, t, r, bo, ol, ot, or, ob -> if (r - l != or - ol || bo - t != ob - ot) { shown = ""; root.post { render() } } }
-        finder = Finder(this) { l -> found = l; auto(); render() }
+        finder = Finder(this) { l ->
+            found = l
+            Store.macs(this).forEach { m -> l.firstOrNull { it.hex == m.hex && (it.kind != m.kind || it.port != m.port) }?.let { Store.save(this, Mac(m.peer, it.host.hostAddress, it.port, it.kind)) } }
+            // Achou alguém: continua enquanto estiver na tela. Ficou sozinho: volta a contar os 5 minutos.
+            if (others().isEmpty()) nap() else root.removeCallbacks(rest)
+            auto(); render()
+        }
+        beacon = Beacon(applicationContext) { i, host -> runOnUiThread { arrived(i, host) } }
+        if (Build.VERSION.SDK_INT < 29 && !Browse.allowed(this)) Browse.request(this)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
@@ -95,11 +120,11 @@ class MainActivity : Activity() {
         shortcuts()
         // Tenta direto o último Mac usado, sem esperar a busca.
         val last = Store.last(this)
-        if (Hub.phase == Phase.OFF && !manual && last != null && Store.macs(this).any { it.hex == last }) Hub.connect(this, last)
-        shown = ""; render()
+        if (Hub.phase == Phase.OFF && !Hub.manual && last != null && Store.macs(this).any { it.hex == last }) Hub.connect(this, last)
+        onScreen = true; awake = true; nap(); shown = ""; render()
     }
 
-    override fun onStop() { super.onStop(); root.removeCallbacks(tick); finder.stop(); found = emptyList(); Hub.watchers.remove(watch) }
+    override fun onStop() { super.onStop(); root.removeCallbacks(tick); onScreen = false; root.removeCallbacks(rest); finder.stop(); beacon.stop(); found = emptyList(); Hub.watchers.remove(watch) }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -107,13 +132,23 @@ class MainActivity : Activity() {
     }
 
     private fun auto() {
-        if (Hub.phase != Phase.OFF || manual || pairBusy || pairing != null) return
+        if (Hub.phase != Phase.OFF || Hub.manual || pairBusy || pairing != null) return
         val mine = Store.macs(this).map { it.hex }
         found.firstOrNull { it.hex in mine }?.let { Hub.connect(this, it.hex, it) }
     }
 
+    private var pairFrom = ""
+    /** Outro aparelho veio até este. */
+    private fun arrived(i: Incoming, host: java.net.InetAddress) {
+        when (i) {
+            is Incoming.Pair -> if (!onScreen || pairing != null || pairBusy || Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING) i.p.cancel()
+                else { pairing = i.p; pairName = i.p.who; pairHost = null; pairFrom = host.hostAddress ?: ""; Hub.note = null; render() }
+            is Incoming.Linked -> if (onScreen) Hub.receive(this, i, host.hostAddress ?: "") else i.drop()
+        }
+    }
+
     private fun tap(f: Found) {
-        manual = false; Hub.note = null
+        Hub.manual = false; Hub.note = null
         if (Store.macs(this).any { it.hex == f.hex }) Hub.connect(this, f.hex, f) else pair(f)
     }
 
@@ -123,7 +158,7 @@ class MainActivity : Activity() {
         Thread {
             val p = runCatching {
                 val s = Net.dial(this, f.host, f.port, 4000)
-                try { Client.pair(s, Store.myId(this), phoneName()) } catch (e: Exception) { s.close(); throw e }
+                try { Client.pair(s, Store.myId(this), Net.myName(this)) } catch (e: Exception) { s.close(); throw e }
             }.getOrNull()
             runOnUiThread {
                 pairBusy = false
@@ -137,32 +172,32 @@ class MainActivity : Activity() {
     private var pairHost: Found? = null
 
     private fun answer(yes: Boolean) {
-        val p = pairing ?: return; val f = pairHost ?: return
+        val p = pairing ?: return; val f = pairHost
         pairing = null; pairBusy = yes; render()
+        if (f == null && yes) beacon.expect = p.id
         Thread {
             val peer = runCatching { p.finish(yes) }.getOrNull()
             runOnUiThread {
-                pairBusy = false
-                if (peer != null && peer.id.hex() == f.hex) {
-                    Store.save(this, Mac(peer, f.host.hostAddress, f.port)); Store.last(this, f.hex)
+                pairBusy = false; if (peer == null) beacon.expect = null
+                if (peer != null && f == null) {
+                    // Quem pediu conecta em seguida; aqui basta lembrar dele.
+                    val k = found.firstOrNull { it.hex == peer.id.hex() }
+                    Store.save(this, Mac(peer, pairFrom, k?.port ?: 47800, k?.kind ?: "cel")); shortcuts()
+                } else if (peer != null && f != null && peer.id.hex() == f.hex) {
+                    Store.save(this, Mac(peer, f.host.hostAddress, f.port, f.kind)); Store.last(this, f.hex)
                     shortcuts(); Hub.connect(this, f.hex, f)
-                } else if (yes) { Hub.note = "Não foi autorizado"; Hub.detail = "Confirme o mesmo número no Mac e no celular."; Hub.good = false }
+                } else if (yes) { Hub.note = "Não foi autorizado"; Hub.detail = "Confirme o mesmo número nos dois aparelhos."; Hub.good = false }
                 shown = ""; render()
             }
         }.start()
     }
 
-    private fun phoneName(): String {
-        val n = runCatching { android.provider.Settings.Global.getString(contentResolver, "device_name") }.getOrNull()
-        return (n ?: Build.MODEL ?: "Celular").take(60)
-    }
-
-    /** Faz o Mac aparecer direto no menu Compartilhar do Android. */
+    /** Faz os aparelhos aparecerem direto no menu Compartilhar do Android. */
     private fun shortcuts() {
         val m = getSystemService(ShortcutManager::class.java)
         runCatching {
             m.dynamicShortcuts = Store.macs(this).take(3).map {
-                ShortcutInfo.Builder(this, it.hex).setShortLabel(it.peer.name).setLongLived(true)
+                ShortcutInfo.Builder(this, it.hex).setShortLabel(it.peer.name).apply { if (Build.VERSION.SDK_INT >= 29) setLongLived(true) }
                     .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
                     .setCategories(setOf("br.com.cometa.app.MAC"))
                     .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW)).build()
@@ -175,9 +210,11 @@ class MainActivity : Activity() {
         val p = Hub.phase; val moving = p == Phase.SENDING || p == Phase.RECEIVING
         val state = when {
             pairing != null -> "codigo"; pairBusy -> "autorizando"; moving -> "$p"; p == Phase.ON -> "ligado"
-            p == Phase.CONNECTING -> "ligando"; found.isEmpty() -> "procurando"; else -> "achou"
+            p == Phase.CONNECTING -> "ligando"; !awake -> "parado"; found.isEmpty() -> "procurando"; else -> "achou"
         }
-        if (p == Phase.OFF && pairing == null && !pairBusy) finder.start() else finder.stop()
+        val quiet = !onScreen || !awake || moving || p == Phase.CONNECTING
+        if (quiet || pairing != null || pairBusy) finder.stop() else finder.start()
+        if (quiet) beacon.stop() else beacon.start()
         val key = state + Hub.note + Hub.mac + found.joinToString { it.hex } + newVersion?.version + updating + Hub.wantFiles
         if (key != shown) { shown = key; build(state) }
         if (moving) {
@@ -193,7 +230,7 @@ class MainActivity : Activity() {
 
     private fun build(state: String) {
         val moving = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
-        val center = if (state == "procurando" || state == "achou") .47f else .42f
+        val center = if (state == "procurando" || state == "achou" || state == "parado") .47f else .42f
         rings.set(center, if (state == "achou") WIDE else BASE, if (state == "achou") WIDE_A else BASE_A)
         if (!moving) { rings.progress = -1f; rings.speed = -1; lastSpeed = 0 }
         rings.pulse = state == "procurando" || state == "ligando" || state == "autorizando"
@@ -206,12 +243,12 @@ class MainActivity : Activity() {
         devices.removeAllViews(); buttons.removeAllViews()
         core.setOnClickListener(null); core.isClickable = false
         val done = state == "ligado" && Hub.note != null
-        core.setImageResource(if (done && Hub.good) R.drawable.i_ok else if (state == "ligado" || state == "ligando") R.drawable.i_mac else R.drawable.i_envia)
+        core.setImageResource(if (done && Hub.good) R.drawable.i_ok else if (state == "ligado" || state == "ligando") Net.icon(Hub.kind) else R.drawable.i_envia)
         core.setColorFilter(if (state == "ligado") GOLD else ICON)
         val names = state in listOf("ligado", "ligando") || moving
         title.text = if (state == "codigo" || state == "autorizando") pairName else if (names) Hub.mac else getString(R.string.app)
         sub.text = when (state) {
-            "procurando" -> "Procurando aparelhos…"; "achou" -> if (found.size == 1) "1 aparelho por perto" else "${found.size} aparelhos por perto"
+            "procurando" -> "Procurando aparelhos…"; "parado" -> "Busca pausada"; "achou" -> if (found.size == 1) "1 aparelho por perto" else "${found.size} aparelhos por perto"
             "codigo" -> "Autorizar"; "autorizando" -> "Autorizando…"; "ligando" -> "Conectando…"
             "SENDING" -> "Enviando…"; "RECEIVING" -> "Recebendo…"; else -> "Conectado"
         }
@@ -219,17 +256,19 @@ class MainActivity : Activity() {
         fun add(t: String, full: Boolean, tap: () -> Unit) = buttons.addView(pill(t, full, tap),
             LinearLayout.LayoutParams(MATCH_PARENT, dp(54)).apply { topMargin = dp(10) })
         when (state) {
-            "procurando" -> say(Hub.note ?: "", if (Hub.note != null) Hub.detail else "Abra o Cometa no Mac, na mesma rede Wi-Fi.")
-            "achou" -> { say(Hub.note ?: "Para onde vai?", if (Hub.note != null) Hub.detail else "Toque no aparelho para conectar."); place() }
-            "autorizando" -> say("Confirme também no Mac", "Falta o Mac responder.")
+            "procurando" -> say(Hub.note ?: "", if (Hub.note != null) Hub.detail else "Abra o Cometa no outro aparelho, no mesmo Wi-Fi.")
+            "parado" -> { say(Hub.note ?: "", if (Hub.note != null) Hub.detail else ""); add("Buscar dispositivos", true) { search() } }
+            "achou" -> { say(Hub.note ?: "", if (Hub.note != null) Hub.detail else ""); place(150f, .47, 84) }
+            "autorizando" -> say("Confirme também no outro aparelho", "Falta ele responder.")
             "codigo" -> {
                 percent.text = pairing!!.code.let { it.take(3) + " " + it.drop(3) }
-                say("O Mac mostra este número?", "Se for igual, confirme aqui e lá. É só esta vez.")
+                say("O outro aparelho mostra este número?", "Se for igual, confirme aqui e lá. É só esta vez.")
                 add("É igual, autorizar", true) { answer(true) }; add("Não é igual", false) { answer(false) }
             }
             "ligando" -> say("", "")
             "SENDING", "RECEIVING" -> { say(Hub.file, ""); add("Cancelar", false) { Hub.cancel() } }
             "ligado" -> {
+                place(128f, .42, 56)
                 if (done) say(Hub.note!!, Hub.detail)
                 else if (Hub.wantFiles) {
                     say("Mostrar fotos e arquivos no Mac?", "Só enquanto estiver conectado. Você libera uma vez.")
@@ -237,7 +276,7 @@ class MainActivity : Activity() {
                 } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
                 if (done && Hub.good) Hub.note.let { n -> Hub.main.postDelayed({ if (Hub.note === n) { Hub.note = null; Hub.tell() } }, 6000) }
-                buttons.addView(split("Desligar", { manual = true; Hub.note = null; Hub.stop() }, "Arquivos") { pick() },
+                buttons.addView(split("Desligar", { Hub.manual = true; Hub.note = null; Hub.stop() }, "Arquivos") { pick() },
                     LinearLayout.LayoutParams(MATCH_PARENT, dp(56)).apply { topMargin = dp(10) })
             }
         }
@@ -253,27 +292,34 @@ class MainActivity : Activity() {
             if (moving) maxOf(dp(8), root.height - low - dp(28 + 64 + 54) - cy - dp(216)) else dp(20)
         buttons.requestLayout()
         core.contentDescription = null
+        if (tv) { val l = buttons.getChildAt(buttons.childCount - 1)
+            for (i in 0 until buttons.childCount) (buttons.getChildAt(i) as? LinearLayout)?.let { b -> for (k in 0 until b.childCount) glow(b.getChildAt(k)) } ?: glow(buttons.getChildAt(i))
+            (devices.getChildAt(0) ?: l)?.let { v -> v.post { v.requestFocus() } } }
     }
 
-    /** Coloca os aparelhos em volta do celular, no anel do meio. */
-    private fun place() {
-        val r = dp(150f).toDouble(); val x = root.width / 2.0; val y = root.height * .47
+    /** Coloca os aparelhos em volta, no anel do meio. */
+    private fun place(ring: Float, center: Double, big: Int) {
+        val r = dp(ring).toDouble(); val x = root.width / 2.0; val y = root.height * center
         val mine = Store.macs(this).map { it.hex }
-        found.take(5).forEachIndexed { i, f ->
+        others().take(5).forEachIndexed { i, f ->
             val a = Math.toRadians(doubleArrayOf(-90.0, 150.0, 30.0, 210.0, -30.0)[i])
-            val size = if (i == 0) dp(84) else dp(62)
+            val size = if (i == 0) dp(big) else dp(minOf(big, 62))
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                addView(disc(R.drawable.i_mac, size, if (f.hex in mine || i == 0) GOLD else ICON, size / 4), LinearLayout.LayoutParams(size, size))
+                addView(disc(Net.icon(f.kind), size, if (f.hex in mine || i == 0) GOLD else ICON, size / 4), LinearLayout.LayoutParams(size, size))
                 addView(label(14f, TEXT, bold = true).apply { text = f.name; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
                     LinearLayout.LayoutParams(dp(120), WRAP_CONTENT).apply { topMargin = dp(6) })
-                contentDescription = "Conectar ao ${f.name}"; setOnClickListener { tap(f) }
+                contentDescription = "Conectar ao ${f.name}"; setOnClickListener { tap(f) }; if (tv) glow(this)
             }
             devices.addView(box, FrameLayout.LayoutParams(dp(120), WRAP_CONTENT).apply {
                 leftMargin = (x + r * cos(a) - dp(60)).toInt().coerceIn(0, root.width - dp(120)); topMargin = (y + r * sin(a) - size / 2).toInt()
             })
         }
     }
+
+    /** No controle remoto, o que está escolhido cresce um pouco e clareia. */
+    private fun glow(v: View) { v.isFocusable = true; v.setOnFocusChangeListener { x, on ->
+        x.animate().scaleX(if (on) 1.08f else 1f).scaleY(if (on) 1.08f else 1f).setDuration(120).start(); x.alpha = if (on) 1f else .75f }; v.alpha = .75f }
 
     // Seletor do próprio Android: rápido e sem pedir acesso a todas as fotos.
     private fun pick() {
@@ -304,6 +350,7 @@ class MainActivity : Activity() {
     private fun options(v: View) = PopupMenu(this, v, Gravity.END).apply {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
+        menu.add(0, 104, 1, "Buscar dispositivos")
         menu.add(0, 103, 1, "Acesso do Mac aos arquivos")
         menu.add(0, 100, 1, "Procurar atualização")
         menu.add(0, 102, 1, "Detalhes da velocidade")
@@ -321,7 +368,8 @@ class MainActivity : Activity() {
                     Hub.detail = if (reached) "" else "Veja a internet e tente de novo."; Hub.good = reached
                 }
                 shown = ""; render()
-            } } } else if (it.itemId == 103) Browse.request(this@MainActivity)
+            } } } else if (it.itemId == 104) search()
+            else if (it.itemId == 103) Browse.request(this@MainActivity)
             else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
                 .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
                 .setPositiveButton("Fechar", null).show()

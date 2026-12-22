@@ -1,8 +1,8 @@
 # Protocolo Cometa v1
 
-O mesmo protocolo vale para Android, Mac e (depois) Windows. O computador escuta, o celular conecta.
+O mesmo protocolo vale para Android, Mac e (depois) Windows. Quem é encontrado escuta, quem toca conecta. O computador só escuta; o Android faz os dois papéis, e só com o app na tela.
 
-- **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex) e `nome`.
+- **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex), `nome` e `tipo` (`mac`, `pc`, `cel`, `tab`, `tv`; sem ele, `mac`).
 - **Transporte:** uma única conexão TCP na rede local, usada nos dois sentidos.
 - **Quadro:** `u32` big-endian com o tamanho, depois o conteúdo.
 - **Criptografia:** ECDH P-256 a cada conexão, HKDF-SHA256, HMAC-SHA256 e AES-256-GCM (acelerado pelo processador).

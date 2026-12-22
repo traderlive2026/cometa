@@ -93,6 +93,7 @@ object Browse {
 
     private fun thumb(c: Context, path: String, id: Long, video: Boolean, z: Int): ByteArray {
         val s = Size(z, z)
+        if (Build.VERSION.SDK_INT < 29) throw IOException("sem miniatura")
         val b = (if (id > 0) runCatching { c.contentResolver.loadThumbnail(ContentUris.withAppendedId(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), s, null) }.getOrNull() else null)
             ?: file(path).let { f -> runCatching { ThumbnailUtils.createImageThumbnail(f, s, null) }.getOrElse { ThumbnailUtils.createVideoThumbnail(f, s, null) } }
         // Miniaturas guardadas pelo Android podem vir maiores que o pedido.

@@ -12,6 +12,11 @@ enum class Phase { OFF, CONNECTING, ON, SENDING, RECEIVING }
 /** Estado único que a tela, o cartão de envio e o serviço enxergam. Só mexe nele a thread principal. */
 object Hub {
     val main = Handler(Looper.getMainLooper())
+    /** Tipo do aparelho conectado: mac, pc, cel, tab ou tv. */
+    var kind = "mac"
+    /** A pessoa desligou, ou o outro lado encerrou: não reconecta sozinho até alguém pedir. */
+    var manual = false
+    private var arrived: Triple<Incoming.Linked, String, Int>? = null
     var phase = Phase.OFF; var mac = ""; var hex = ""
     var file = ""; var index = 0; var count = 0; var done = 0L; var total = 0L
     /** Resultado do último envio ou aviso de problema; a tela mostra e o próximo evento limpa. */
@@ -36,6 +41,13 @@ object Hub {
         if (found != null) i.putExtra("host", found.host.address).putExtra("porta", found.port)
         c.startForegroundService(i)
     }
+
+    /** Outro aparelho autorizado conectou neste. */
+    fun receive(c: Context, i: Incoming.Linked, host: String) {
+        arrived?.first?.drop?.invoke(); arrived = Triple(i, host, 0)
+        runCatching { c.startForegroundService(Intent(c, LinkService::class.java).setAction("receber").putExtra("mac", i.peer.id.hex())) }.onFailure { take()?.first?.drop?.invoke() }
+    }
+    fun take() = arrived.also { arrived = null }
 
     fun send(c: Context, hex: String, uris: List<Uri>) {
         val i = Intent(c, LinkService::class.java).setAction("enviar").putExtra("mac", hex)

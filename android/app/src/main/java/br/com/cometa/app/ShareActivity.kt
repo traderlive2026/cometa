@@ -52,7 +52,7 @@ class ShareActivity : Activity() {
         val hex = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { h -> macs.any { it.hex == h } }
             ?: macs.firstOrNull { it.hex == Store.last(this) }?.hex ?: macs.firstOrNull()?.hex
         when {
-            hex == null -> { title.text = "Nenhum Mac autorizado"; line.text = "Abra o Cometa uma vez para autorizar o seu." }
+            hex == null -> { title.text = "Nenhum aparelho autorizado"; line.text = "Abra o Cometa e conecte uma vez." }
             uris.isEmpty() -> { title.text = "Por enquanto, só arquivos"; line.text = "Texto e links ainda não são enviados." }
             else -> { Hub.watchers.add(watch); if (b == null) Hub.send(this, hex, uris); Hub.note = null; began = true
                 title.text = "Enviando para ${macs.first { it.hex == hex }.peer.name}"; line.text = "Conectando…" }

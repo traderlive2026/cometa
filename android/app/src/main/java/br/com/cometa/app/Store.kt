@@ -6,7 +6,7 @@ import android.util.Base64
 import org.json.JSONObject
 
 /** Aparelhos autorizados, no espaço privado do app (fora de qualquer backup). */
-class Mac(val peer: Peer, val host: String?, val port: Int) { val hex get() = peer.id.hex() }
+class Mac(val peer: Peer, val host: String?, val port: Int, val kind: String = "mac") { val hex get() = peer.id.hex() }
 
 fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 
@@ -22,12 +22,12 @@ object Store {
     fun macs(c: Context): List<Mac> = p(c).all.filterKeys { it.startsWith("mac-") }.map { (_, v) ->
         val j = JSONObject(v as String)
         Mac(Peer(Base64.decode(j.getString("id"), 0), j.getString("nome"), Base64.decode(j.getString("chave"), 0)),
-            j.optString("host").ifEmpty { null }, j.optInt("porta"))
+            j.optString("host").ifEmpty { null }, j.optInt("porta"), j.optString("tipo", "mac"))
     }
 
     fun save(c: Context, m: Mac) {
         val j = JSONObject().put("id", b64(m.peer.id)).put("nome", m.peer.name).put("chave", b64(m.peer.key))
-            .put("host", m.host ?: "").put("porta", m.port)
+            .put("host", m.host ?: "").put("porta", m.port).put("tipo", m.kind)
         p(c).edit().putString("mac-" + m.hex, j.toString()).apply()
     }
 

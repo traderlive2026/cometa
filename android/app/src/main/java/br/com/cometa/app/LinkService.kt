@@ -44,7 +44,7 @@ class LinkService : Service() {
     override fun onBind(i: Intent?) = null
 
     override fun onCreate() {
-        nm.createNotificationChannel(NotificationChannel("ligado", "Conexão com o Mac", NotificationManager.IMPORTANCE_LOW)
+        nm.createNotificationChannel(NotificationChannel("ligado", "Conexão", NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) })
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cometa:envio")
         wake.setReferenceCounted(false)
@@ -64,8 +64,10 @@ class LinkService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
-        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        else startForeground(1, notification())
         if (i == null || i.action == "desligar") { off(); return START_NOT_STICKY }
+        if (i.action == "receber") { receive(); return START_NOT_STICKY }
         val hex = i.getStringExtra("mac") ?: ""
         if (hex != target) { drop(); target = hex; tries = 0; pending.clear() }
         Hub.note = null
@@ -81,23 +83,41 @@ class LinkService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun receive() {
+        val (inc, host) = Hub.take() ?: run { if (link == null && Hub.phase == Phase.OFF) off(); return }
+        val hex = inc.peer.id.hex()
+        // No meio de um envio ninguém toma o lugar. Se os dois ligaram ao mesmo tempo, vale um só.
+        val busy = Hub.phase == Phase.SENDING || Hub.phase == Phase.RECEIVING
+        if (busy || (Hub.phase == Phase.CONNECTING && target == hex && Store.myId(this).hex() < hex)) { inc.drop(); return }
+        val keep = if (target == hex) pending else ArrayList()
+        drop(); target = hex; tries = 0; pending = ArrayList()
+        val old = Store.macs(this).firstOrNull { it.hex == hex }
+        val l = inc.make(Files.sink(this), Ev(gen))
+        Store.save(this, Mac(inc.peer, host, old?.port ?: 47800, old?.kind ?: "cel")); Store.last(this, hex)
+        Hub.note = null; Hub.manual = false
+        link = l; Hub.mac = inc.peer.name; Hub.hex = hex; Hub.kind = old?.kind ?: "cel"; Hub.phase = Phase.ON
+        l.start(); if (keep.isNotEmpty()) l.send(keep)
+        Hub.tell(); refresh()
+    }
+
     private fun dial(host: ByteArray?, port: Int) {
         if (link?.open == true || Hub.phase == Phase.CONNECTING) return
-        val m = Store.macs(this).firstOrNull { it.hex == target } ?: return off("Aparelho não autorizado", "Abra o app e autorize o Mac.")
-        Hub.phase = Phase.CONNECTING; Hub.mac = m.peer.name; Hub.hex = m.hex; Hub.tell(); refresh()
+        val m = Store.macs(this).firstOrNull { it.hex == target } ?: return off("Aparelho não autorizado", "Abra o app e autorize de novo.")
+        val g = gen
+        Hub.phase = Phase.CONNECTING; Hub.mac = m.peer.name; Hub.hex = m.hex; Hub.kind = m.kind; Hub.tell(); refresh()
         work.execute {
             var denied = false
             // Primeiro o endereço conhecido, que é instantâneo; se mudou, procura na rede.
-            val l = runCatching { attempt(m, host?.let { InetAddress.getByAddress(it) } ?: InetAddress.getByName(m.host!!), if (port > 0) port else m.port) }
-                .recoverCatching { if (it is NotAuthorized) throw it; val f = search(m.hex) ?: throw it; attempt(m, f.host, f.port) }
+            val l = runCatching { attempt(m, host?.let { InetAddress.getByAddress(it) } ?: InetAddress.getByName(m.host!!), if (port > 0) port else m.port, g) }
+                .recoverCatching { if (it is NotAuthorized) throw it; val f = search(m.hex) ?: throw it; attempt(m, f.host, f.port, g) }
                 .onFailure { denied = it is NotAuthorized }.getOrNull()
             Hub.main.post {
-                if (dead) { l?.let { k -> Thread { k.close() }.start() }; return@post }
+                if (dead || g != gen || link?.open == true) { l?.let { k -> Thread { k.close() }.start() }; return@post }
                 if (l == null) {
                     Hub.phase = Phase.OFF
                     if (denied) { Store.forget(this, m.hex); off("${m.peer.name} não reconhece este celular", "Autorize de novo.") }
                     else if (tries in 1..3) retry()
-                    else off("${m.peer.name} não respondeu", "Veja se ele está ligado e no mesmo Wi-Fi.")
+                    else off("${m.peer.name} não respondeu", "Abra o Cometa nele, no mesmo Wi-Fi.")
                     return@post
                 }
                 link = l; tries = 0; Hub.phase = Phase.ON; Store.last(this, m.hex)
@@ -108,11 +128,11 @@ class LinkService : Service() {
         }
     }
 
-    private fun attempt(m: Mac, host: InetAddress, port: Int): Link {
+    private fun attempt(m: Mac, host: InetAddress, port: Int, g: Int): Link {
         val s = Net.dial(this, host, port, 1200)
         try {
-            val l = Client.connect(s, Store.myId(this), m.peer, Files.sink(this), Ev(gen))
-            if (m.host != host.hostAddress || m.port != port) Store.save(this, Mac(m.peer, host.hostAddress, port))
+            val l = Client.connect(s, Store.myId(this), m.peer, Files.sink(this), Ev(g))
+            if (m.host != host.hostAddress || m.port != port) Store.save(this, Mac(m.peer, host.hostAddress, port, m.kind))
             return l
         } catch (e: Exception) { runCatching { s.close() }; throw e }
     }
@@ -155,7 +175,7 @@ class LinkService : Service() {
             Hub.good = ok == count && !cancelled
             Hub.note = when {
                 cancelled -> "Cancelado"
-                Hub.good -> if (sending) "${plural(ok)} no ${Hub.mac}" else "${plural(ok)} do ${Hub.mac}"
+                Hub.good -> if (sending) "${plural(ok)} para ${Hub.mac}" else "${plural(ok)} de ${Hub.mac}"
                 else -> "Chegaram $ok de $count"
             }
             Hub.detail = if (cancelled) "Nada mais foi enviado." else if (Hub.good) { if (sending) "Tudo entregue." else "Na pasta ${Browse.into ?: "Downloads"}." } else "Tente enviar de novo os que faltaram."
@@ -178,7 +198,7 @@ class LinkService : Service() {
             Hub.main.post {
                 if (dead || g != gen) return@post
                 link = null; release()
-                if (polite) off("${Hub.mac} foi desligado", "Abra o app quando quiser conectar de novo.")
+                if (polite) { Hub.manual = true; off("${Hub.mac} encerrou a conexão", "Toque nele para conectar de novo.") }
                 else { Hub.phase = Phase.OFF; retry() }
             }
         }
@@ -219,9 +239,9 @@ class LinkService : Service() {
             .addAction(Notification.Action.Builder(null, "Desligar",
                 PendingIntent.getService(this, 1, Intent(this, LinkService::class.java).setAction("desligar"), f)).build())
         when (Hub.phase) {
-            Phase.SENDING, Phase.RECEIVING -> b.setContentTitle((if (Hub.phase == Phase.SENDING) "Enviando para o " else "Recebendo do ") + Hub.mac)
+            Phase.SENDING, Phase.RECEIVING -> b.setContentTitle((if (Hub.phase == Phase.SENDING) "Enviando para " else "Recebendo de ") + Hub.mac)
                 .setContentText(Hub.file).setProgress(100, (Hub.fraction() * 100).toInt(), Hub.total <= 0)
-            Phase.ON -> { b.setContentTitle("Conectado ao ${Hub.mac}"); (if (Hub.wantFiles) "Toque para liberar as fotos e os arquivos" else received)?.let { b.setContentText(it) } }
+            Phase.ON -> { b.setContentTitle("Conectado: ${Hub.mac}"); (if (Hub.wantFiles) "Toque para liberar as fotos e os arquivos" else received)?.let { b.setContentText(it) } }
             else -> b.setContentTitle("Conectando…")
         }
         return b.build()

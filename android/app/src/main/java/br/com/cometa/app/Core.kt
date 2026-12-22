@@ -93,17 +93,53 @@ private fun DataInputStream.frame(max: Int = 1024): ByteArray {
 
 /** Autorização em andamento: mostra [code] e chama [finish] com a resposta da pessoa. */
 class Pairing(private val sock: Socket, private val input: DataInputStream, private val t: ByteArray,
-              val code: String, private val peer: Peer) {
+              val code: String, private val peer: Peer, server: Boolean = false) {
+    val who get() = peer.name
+    val id get() = peer.id
+    private val mine = if (server) "ok-s" else "ok-c"; private val other = if (server) "ok-c" else "ok-s"
     fun finish(accept: Boolean): Peer? = sock.use {
         if (!accept) { it.getOutputStream().frame(byteArrayOf(0)); return null }
-        it.getOutputStream().frame(byteArrayOf(1), Crypt.hmac(peer.key, "ok-c".toByteArray(), t))
+        it.getOutputStream().frame(byteArrayOf(1), Crypt.hmac(peer.key, mine.toByteArray(), t))
         it.soTimeout = 120_000
         val r = input.frame()
         val ok = r.size == 33 && r[0] == 1.toByte() &&
-            MessageDigest.isEqual(r.copyOfRange(1, 33), Crypt.hmac(peer.key, "ok-s".toByteArray(), t))
+            MessageDigest.isEqual(r.copyOfRange(1, 33), Crypt.hmac(peer.key, other.toByteArray(), t))
         if (ok) peer else null
     }
     fun cancel() { runCatching { sock.close() } }
+}
+
+sealed class Incoming {
+    class Pair(val p: Pairing) : Incoming()
+    class Linked(val peer: Peer, val make: (Sink, Events) -> Link, val drop: () -> Unit) : Incoming()
+}
+
+/** O lado que é encontrado: mesmo papel do computador, para um Android falar com outro. */
+object Server {
+    fun accept(sock: Socket, id: ByteArray, name: String, known: (ByteArray) -> Peer?): Incoming {
+        sock.soTimeout = 10_000; sock.tcpNoDelay = true
+        val inp = DataInputStream(sock.getInputStream()); val out = sock.getOutputStream()
+        val f1 = inp.frame()
+        if (f1.size < 53 || !f1.copyOf(4).contentEquals(MAGIC)) throw IOException("não é o Cometa")
+        val cid = f1.copyOfRange(5, 21); val keys = Crypt.newKeys(); val pn = Crypt.encode(keys) + Crypt.random(32)
+        if (f1[4] == 1.toByte()) {
+            val f2 = pn + id + name.toByteArray(); out.frame(f2)
+            val f3 = inp.frame()
+            if (f3.size != 97 || !MessageDigest.isEqual(Crypt.sha(f3), f1.copyOfRange(21, 53))) throw IOException("pedido inválido")
+            val z = Crypt.agree(keys, f3.copyOf(65)); val t = Crypt.transcript(f1, f2, f3)
+            val c = ByteBuffer.wrap(Crypt.hkdf(z, t, "cometa par codigo", 4)).int.toLong() and 0xffffffffL
+            val who = String(f1, 53, f1.size - 53).filter { it.code >= 32 }.take(60).ifEmpty { "Aparelho" }
+            return Incoming.Pair(Pairing(sock, inp, t, (c % 1_000_000).toString().padStart(6, '0'), Peer(cid, who, Crypt.hkdf(z, t, "cometa par chave", 32)), true))
+        }
+        if (f1[4] != 2.toByte() || f1.size != 118) throw IOException("pedido inválido")
+        val p = known(cid) ?: run { out.frame(byteArrayOf(0)); throw NotAuthorized() }
+        val t = Crypt.transcript(f1, pn)
+        out.frame(pn, Crypt.hmac(p.key, "s".toByteArray(), t))
+        if (!MessageDigest.isEqual(inp.frame(), Crypt.hmac(p.key, "c".toByteArray(), t))) throw NotAuthorized()
+        val z = Crypt.agree(keys, f1.copyOfRange(21, 86)) + p.key
+        sock.soTimeout = 0
+        return Incoming.Linked(p, { s, e -> Link(sock, inp, out, Crypt.hkdf(z, t, "s2c", 32), Crypt.hkdf(z, t, "c2s", 32), s, e) }) { runCatching { sock.close() } }
+    }
 }
 
 object Client {
