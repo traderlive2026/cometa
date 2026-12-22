@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Fora da fila principal: com o aviso aberto, os outros eventos continuam chegando.
         hub.askPair = { [weak self] p in self?.perform(#selector(AppDelegate.ask(_:)), with: p, afterDelay: 0, inModes: [.common]) }
         hub.pairDone = { [weak self] p, ok in self?.paired(p, ok) }
+        hub.peek = { [weak self] in guard let p = self?.panel.phone, p.big else { return }; p.browser.show(files: p.browser.files) }
         hub.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
-        panel.phone.needsDisplay = true
+        panel.phone.needsDisplay = true; panel.phone.browser.update()
         if hub.link != nil && !hidden { if !panel.isVisible { panel.place(); panel.orderFrontRegardless() } }
         else if panel.isVisible { panel.orderOut(nil) }
         if hub.link == nil { hidden = false }

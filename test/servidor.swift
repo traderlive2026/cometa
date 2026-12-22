@@ -14,7 +14,7 @@ l.run { s in
             if let ok = p.wait() { peers[ok.id] = ok; print("autorizado", ok.name) } else { print("recusado") }
         case .link(let k, let p):
             print("conectado", p.name)
-            k.create = { n, _ in try FileTarget(folder: dest, name: n) }
+            k.create = { n, _, _ in try FileTarget(folder: dest, name: n) }
             k.finished = { o in print("fim", o); if !o.sending { k.send(expand(back)) } }
             k.closed = { print("fechou") }
             k.start()

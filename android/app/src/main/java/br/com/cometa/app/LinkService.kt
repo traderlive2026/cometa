@@ -53,6 +53,7 @@ class LinkService : Service() {
         if (Build.VERSION.SDK_INT < 34) wifi = getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cometa:envio").apply { setReferenceCounted(false) }
         Hub.stop = { off() }
+        Hub.poke = { link?.let { l -> Thread { l.poke() }.start() } }
         Hub.cancel = { link?.let { l -> val s = Hub.phase == Phase.SENDING; Thread { if (s) l.cancelSend() else l.cancelReceive() }.start() } }
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(n: Network) { Hub.main.postDelayed({ if (!dead && Net.lan(this@LinkService) == null) off("Sem Wi-Fi", "A conexão foi desligada.") }, 1500) }
@@ -157,11 +158,21 @@ class LinkService : Service() {
                 Hub.good -> if (sending) "${plural(ok)} no ${Hub.mac}" else "${plural(ok)} do ${Hub.mac}"
                 else -> "Chegaram $ok de $count"
             }
-            Hub.detail = if (cancelled) "Nada mais foi enviado." else if (Hub.good) "Na pasta Downloads." else "Tente enviar de novo os que faltaram."
-            if (!sending && ok > 0) received = plural(ok) + " em Downloads"
+            Hub.detail = if (cancelled) "Nada mais foi enviado." else if (Hub.good) { if (sending) "Tudo entregue." else "Na pasta ${Browse.into ?: "Downloads"}." } else "Tente enviar de novo os que faltaram."
+            if (!sending && ok > 0) received = plural(ok) + " em ${Browse.into ?: "Downloads"}"
+            if (!sending) Browse.into = null
             Hub.tell(); refresh()
             if (!Hub.keep) Hub.main.postDelayed({ if (!Hub.keep && Hub.phase == Phase.ON) off(Hub.note, Hub.detail) }, 1500)
         }.let {}
+
+        override fun ask(op: Int, body: ByteArray): Pair<Int, ByteArray> {
+            if (dead || g != gen) return 2 to ByteArray(0)
+            if (!Browse.allowed(this@LinkService)) {
+                Hub.main.post { if (!Hub.wantFiles) { Hub.wantFiles = true; Hub.tell(); refresh() } }
+                return 1 to ByteArray(0)
+            }
+            return Browse.answer(this@LinkService, op, body) { link?.send(it) }
+        }
 
         override fun closed(polite: Boolean) {
             Hub.main.post {
@@ -194,14 +205,14 @@ class LinkService : Service() {
     override fun onDestroy() {
         dead = true; drop(); release(); work.shutdown()
         net?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
-        Hub.stop = {}; Hub.cancel = {}
+        Hub.stop = {}; Hub.cancel = {}; Hub.poke = {}
     }
 
     private fun refresh() { if (!dead) nm.notify(1, notification()) }
 
     private fun notification(): Notification {
         val f = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val open = if (received != null && Hub.phase == Phase.ON) Intent(DownloadManager.ACTION_VIEW_DOWNLOADS) else Intent(this, MainActivity::class.java)
+        val open = if (received != null && !Hub.wantFiles && Hub.phase == Phase.ON) Intent(DownloadManager.ACTION_VIEW_DOWNLOADS) else Intent(this, MainActivity::class.java)
         val b = Notification.Builder(this, "ligado").setSmallIcon(R.drawable.i_notif).setColor(0xFFD8B483.toInt())
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, f))
@@ -210,7 +221,7 @@ class LinkService : Service() {
         when (Hub.phase) {
             Phase.SENDING, Phase.RECEIVING -> b.setContentTitle((if (Hub.phase == Phase.SENDING) "Enviando para o " else "Recebendo do ") + Hub.mac)
                 .setContentText(Hub.file).setProgress(100, (Hub.fraction() * 100).toInt(), Hub.total <= 0)
-            Phase.ON -> { b.setContentTitle("Conectado ao ${Hub.mac}"); received?.let { b.setContentText(it) } }
+            Phase.ON -> { b.setContentTitle("Conectado ao ${Hub.mac}"); (if (Hub.wantFiles) "Toque para liberar as fotos e os arquivos" else received)?.let { b.setContentText(it) } }
             else -> b.setContentTitle("Conectando…")
         }
         return b.build()

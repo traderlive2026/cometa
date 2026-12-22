@@ -1,0 +1,27 @@
+# Só no ramo "teste": compila e abre o app do Mac de verdade, com um celular de mentira, e guarda as fotos da tela.
+name: Conferir no Mac
+on:
+  push:
+    branches: [teste]
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e; mkdir -p /tmp/r /tmp/f
+          (./mac/montar.sh universal
+          rm -rf /tmp/v; mkdir /tmp/v; cp mac/Sources/*.swift /tmp/v/; cp test/mac/main.swift /tmp/v/main.swift
+          xcrun swiftc -swift-version 5 -O /tmp/v/*.swift -o /tmp/visual
+          cd test/jvm && ../../android/gradlew -q -p . installDist
+          CLASSPATH="$(ls build/install/teste/lib/*.jar | tr '\n' ':')" java br.com.cometa.app.Celular /tmp/f & 
+          sleep 1; cd "$GITHUB_WORKSPACE"
+          (sleep 75; pkill visual) & /tmp/visual /tmp/r; wait %1
+          find /tmp/r /tmp/f/Documentos) > /tmp/saida.txt 2>&1
+          mv /tmp/saida.txt /tmp/r/
+      - run: |
+          cd /tmp/r && git init -q && git checkout -q -b imagens && git add -A && git -c user.name=teste -c user.email=teste@users.noreply.github.com commit -qm teste
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" imagens

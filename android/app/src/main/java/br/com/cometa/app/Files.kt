@@ -28,7 +28,8 @@ object Files {
     }
 
     /** Grava em Downloads. Fotos e vídeos aparecem também na galeria. Não precisa de permissão. */
-    fun sink(c: Context) = Sink { path, size ->
+    fun sink(c: Context) = Sink { path, size, into ->
+        if (into != null) return@Sink Browse.target(c, into, path)
         val r = c.contentResolver
         val name = path.substringAfterLast('/'); val dir = path.substringBeforeLast('/', "")
         val v = ContentValues().apply {

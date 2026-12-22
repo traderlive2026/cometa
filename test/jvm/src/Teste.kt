@@ -33,7 +33,7 @@ fun main(a: Array<String>) {
         override fun finished(sending: Boolean, ok: Int, count: Int, cancelled: Boolean) {}
         override fun closed(polite: Boolean) {}
     }
-    val sink = Sink { name, _ ->
+    val sink = Sink { name, _, _ ->
         val f = File(dir, name).apply { parentFile.mkdirs() }; val o = f.outputStream()
         object : Target {
             override fun write(b: ByteArray, off: Int, len: Int) = o.write(b, off, len)

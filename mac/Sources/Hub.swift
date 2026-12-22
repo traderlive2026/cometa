@@ -42,6 +42,8 @@ final class Hub {
     var askPair: (Pairing) -> Void = { _ in }
     private var received: [URL] = []
     private var lastTick = 0.0
+    private var pulls = Pulls()
+    var peek: () -> Void = {}
 
     func start() {
         guard let l = Listener(preferred: 47800) else { return }
@@ -82,7 +84,12 @@ final class Hub {
         link = k; phone = p; received = []
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         var targets: [FileTarget] = []           // só a thread de leitura mexe
-        k.create = { n, _ in let t = try FileTarget(folder: folder, name: n); targets.append(t); return t }
+        let pulls = Pulls(); self.pulls = pulls
+        k.poked = { [weak self, weak k] in DispatchQueue.main.async { if let self, self.link === k { self.peek() } } }
+        k.create = { n, _, tag in
+            if let tag { return try pulls.target(tag, n) }
+            let t = try FileTarget(folder: folder, name: n); targets.append(t); return t
+        }
         k.progress = { [weak self, weak k] p in
             let now = ProcessInfo.processInfo.systemUptime
             guard let self, now - self.lastTick > 0.05 || p.done == p.total else { return }
@@ -91,10 +98,11 @@ final class Hub {
         }
         k.finished = { [weak self, weak k] o in
             var saved: [URL] = []
-            if !o.sending { saved = targets.map(\.final).filter { FileManager.default.fileExists(atPath: $0.path) }; targets = [] }
+            if !o.sending { pulls.batchEnded(!o.cancelled); saved = targets.map(\.final).filter { FileManager.default.fileExists(atPath: $0.path) }; targets = [] }
             DispatchQueue.main.async { if let self, self.link === k { self.finish(o, saved) } }
         }
         k.closed = { [weak self, weak k] in
+            pulls.failAll()
             DispatchQueue.main.async { if let self, self.link === k { self.link = nil; self.phone = nil; self.state = .idle } }
         }
         k.start(); state = .idle
@@ -105,21 +113,52 @@ final class Hub {
         let n = o.ok == 1 ? "1 arquivo" : "\(o.ok) arquivos"
         if !saved.isEmpty { received = saved; NSSound(named: "Glass")?.play() }
         if o.cancelled { state = .done("Cancelado", "", false) }
-        else if good { state = .done(n, o.sending ? "No celular" : "Em Downloads", true) }
+        else if good { state = .done(n, o.sending ? "No celular" : saved.isEmpty ? "No Mac" : "Em Downloads", true) }
         else { state = .done("\(o.ok) de \(o.count)", "Tente de novo", false) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             if let self, case .done = self.state { self.state = .idle }
         }
     }
 
-    /// Envia o que foi solto no celular ou escolhido com o clique direito.
-    func send(_ urls: [URL]) {
+    /// Envia o que foi solto no celular ou escolhido com o clique direito. [into]: pasta aberta do celular.
+    func send(_ urls: [URL], into: String? = nil) {
         guard let k = link, !urls.isEmpty else { NSSound.beep(); return }
         DispatchQueue.global(qos: .userInitiated).async {
-            let items = expand(urls)
+            var items = expand(urls)
+            if let into { for i in items.indices { items[i].name = tagged(into, items[i].name) } }
             if items.isEmpty { DispatchQueue.main.async { NSSound.beep() } } else { k.send(items) }
         }
     }
+    // MARK: Ver e puxar do celular
+
+    func ask(_ op: UInt8, _ q: [String: Any], _ done: @escaping (Int, Data) -> Void) {
+        guard let k = link, let b = try? JSONSerialization.data(withJSONObject: q) else { done(3, Data()); return }
+        k.ask(op, b) { s, d in DispatchQueue.main.async { done(s, d) } }
+    }
+    private var asked: [(String, URL, Bool, (Error?) -> Void)] = []
+    /// Copia do celular para [dest]. Vários pedidos seguidos viram um envio só.
+    func pull(_ path: String, dir: Bool, to dest: URL, _ done: @escaping (Error?) -> Void) {
+        asked.append((path, dest, dir, done))
+        if asked.count == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.flush() } }
+    }
+    private var group = 0
+    private struct Reply: Decodable { var f: [Int]; var v: [Int] }
+    private func flush() {
+        let l = asked; asked = []; group += 1
+        guard link != nil else { l.forEach { $0.3(WireError.closed) }; return }
+        // Cada pedido cabe folgado em uma mensagem.
+        for from in stride(from: 0, to: l.count, by: 400) {
+            group += 1; let g = group, p = pulls
+            let i = l[from..<min(from + 400, l.count)].map { ["k": p.add(group: g, dest: $0.1, dir: $0.2, done: $0.3), "p": $0.0] as [String: Any] }
+            ask(4, ["i": i]) { s, d in
+                guard s == 0, let r = try? JSONDecoder().decode(Reply.self, from: d) else { p.fail(group: g); return }
+                DispatchQueue.global().async { p.missing(r.f); p.empty(r.v) }
+            }
+        }
+    }
+    /// Copia para a pasta Downloads, como qualquer recebimento.
+    func fetch(_ paths: [String]) { ask(4, ["i": paths.map { ["k": 0, "p": $0] as [String: Any] }]) { s, _ in if s != 0 { NSSound.beep() } } }
+
     func cancel() {
         guard let k = link, case .busy(let p) = state else { return }
         DispatchQueue.global().async { if p.sending { k.cancelSend() } else { k.cancelReceive() } }

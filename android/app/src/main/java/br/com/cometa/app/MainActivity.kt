@@ -91,6 +91,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Hub.keep = true; Hub.watchers.add(watch)
+        if (Hub.wantFiles && Browse.allowed(this)) { Hub.wantFiles = false; Hub.poke() }
         shortcuts()
         // Tenta direto o último Mac usado, sem esperar a busca.
         val last = Store.last(this)
@@ -177,7 +178,7 @@ class MainActivity : Activity() {
             p == Phase.CONNECTING -> "ligando"; found.isEmpty() -> "procurando"; else -> "achou"
         }
         if (p == Phase.OFF && pairing == null && !pairBusy) finder.start() else finder.stop()
-        val key = state + Hub.note + Hub.mac + found.joinToString { it.hex } + newVersion?.version + updating
+        val key = state + Hub.note + Hub.mac + found.joinToString { it.hex } + newVersion?.version + updating + Hub.wantFiles
         if (key != shown) { shown = key; build(state) }
         if (moving) {
             rings.progress = Hub.fraction()
@@ -229,7 +230,11 @@ class MainActivity : Activity() {
             "ligando" -> say("", "")
             "SENDING", "RECEIVING" -> { say(Hub.file, ""); add("Cancelar", false) { Hub.cancel() } }
             "ligado" -> {
-                if (done) say(Hub.note!!, Hub.detail) else say("", "")
+                if (done) say(Hub.note!!, Hub.detail)
+                else if (Hub.wantFiles) {
+                    say("Mostrar fotos e arquivos no Mac?", "O Mac só vê enquanto estiver conectado. É só esta vez.")
+                    add("Liberar", true) { Browse.request(this) }; add("Agora não", false) { Hub.wantFiles = false; Hub.tell() }
+                } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
                 if (done && Hub.good) Hub.note.let { n -> Hub.main.postDelayed({ if (Hub.note === n) { Hub.note = null; Hub.tell() } }, 6000) }
                 buttons.addView(split("Desligar", { manual = true; Hub.note = null; Hub.stop() }, "Arquivos") { pick() },
@@ -276,6 +281,10 @@ class MainActivity : Activity() {
         runCatching { @Suppress("DEPRECATION") startActivityForResult(i, 2) }
     }
 
+    override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) {
+        if (code == 3 && Hub.wantFiles && Browse.allowed(this)) { Hub.wantFiles = false; Hub.poke(); Hub.tell() }
+    }
+
     @Deprecated("API clássica, sem bibliotecas extras")
     override fun onActivityResult(code: Int, result: Int, d: Intent?) {
         if (code != 2 || result != RESULT_OK || d == null) return
@@ -295,6 +304,7 @@ class MainActivity : Activity() {
     private fun options(v: View) = PopupMenu(this, v, Gravity.END).apply {
         val macs = Store.macs(this@MainActivity)
         macs.forEachIndexed { i, m -> menu.add(0, i, 0, "Esquecer ${m.peer.name}") }
+        menu.add(0, 103, 1, "Acesso do Mac aos arquivos")
         menu.add(0, 100, 1, "Procurar atualização")
         menu.add(0, 102, 1, "Detalhes da velocidade")
         menu.add(0, 101, 2, "Versão ${BuildConfig.VERSION_NAME}").isEnabled = false
@@ -311,7 +321,8 @@ class MainActivity : Activity() {
                     Hub.detail = if (reached) "" else "Veja a internet e tente de novo."; Hub.good = reached
                 }
                 shown = ""; render()
-            } } } else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
+            } } } else if (it.itemId == 103) Browse.request(this@MainActivity)
+            else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
                 .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
                 .setPositiveButton("Fechar", null).show()
             else AlertDialog.Builder(this@MainActivity).setMessage("Esquecer ${macs[it.itemId].peer.name}? Para usar de novo, será preciso autorizar.")

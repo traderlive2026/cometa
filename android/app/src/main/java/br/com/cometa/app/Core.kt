@@ -148,13 +148,23 @@ interface Target {
     fun abort()
 }
 
-fun interface Sink { fun create(name: String, size: Long): Target }
+/** [into] é a pasta do celular escolhida no Mac; nulo = lugar de sempre. */
+fun interface Sink { fun create(name: String, size: Long, into: String?): Target }
 
 interface Events {
     fun progress(sending: Boolean, name: String, index: Int, count: Int, done: Long, total: Long)
     fun finished(sending: Boolean, ok: Int, count: Int, cancelled: Boolean)
     fun closed(polite: Boolean)
+    /** Pedido do Mac (ver as fotos, abrir uma pasta, puxar um arquivo). Devolve situação e conteúdo. */
+    fun ask(op: Int, body: ByteArray): Pair<Int, ByteArray> = 2 to ByteArray(0)
 }
+
+/** Um nome pode vir com destino: \u0001destino\u0001nome. */
+fun splitName(raw: String): Pair<String?, String> {
+    val e = if (raw.startsWith('\u0001')) raw.indexOf('\u0001', 1) else -1
+    return if (e < 0) null to raw else raw.substring(1, e) to raw.substring(e + 1)
+}
+fun tagged(tag: String, name: String) = "\u0001$tag\u0001$name"
 
 /** Conexão cifrada, usada nos dois sentidos ao mesmo tempo. Parada, não gasta processador. */
 /** Onde o tempo de um envio foi gasto: rede, cifra ou armazenamento. */
@@ -178,6 +188,9 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
     @Volatile private var refused = false
     @Volatile var open = true; private set
     private var nextId = 1
+    // Só existem enquanto o Mac está vendo os arquivos; parados, os três somem em 10 segundos.
+    private val helpers = java.util.concurrent.ThreadPoolExecutor(3, 3, 10, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.ArrayBlockingQueue(256), java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()).apply { allowCoreThreadTimeOut(true) }
     val sent = Cost(); val got = Cost()
 
     fun start() {
@@ -188,11 +201,13 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
     fun send(items: List<Item>) { if (items.isNotEmpty()) queue.add(items) }
     fun cancelSend() { stopSend = true; synchronized(gate) { gate.notifyAll() } }
     fun cancelReceive() { refused = true; runCatching { put(6, byteArrayOf(2)) } }
+    /** Avisa o Mac que vale a pena olhar de novo (acesso liberado, por exemplo). */
+    fun poke() { runCatching { put(10) } }
     fun close() { runCatching { put(7) }; shut(true) }
 
     private fun shut(polite: Boolean) {
         synchronized(gate) { if (!open) return; open = false; gate.notifyAll() }
-        runCatching { sock.close() }
+        runCatching { sock.close() }; helpers.shutdownNow()
         queue.add(emptyList())
         ev.closed(polite)
     }
@@ -235,9 +250,9 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
             if (stopSend) break
             val id = nextId++
             synchronized(gate) { waiting.add(id) }
-            val name = it.name.toByteArray()
+            val name = it.name.toByteArray(); val shown = splitName(it.name).second
             put(2, ByteBuffer.allocate(12 + name.size).putInt(id).putLong(it.size).put(name).array())
-            ev.progress(true, it.name, i + 1, items.size, done, total)
+            ev.progress(true, shown, i + 1, items.size, done, total)
             val bb = ByteBuffer.wrap(buf); buf[0] = 3; bb.putInt(1, id)
             var failed = false
             try {
@@ -248,7 +263,7 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
                         if (n == 0) continue
                         try { put(buf, n + 5) } catch (e: Exception) { throw Broken(e) }
                         done += n; sent.bytes = done
-                        ev.progress(true, it.name, i + 1, items.size, done, total)
+                        ev.progress(true, shown, i + 1, items.size, done, total)
                     }
                 }
             } catch (e: Broken) { throw e } catch (e: Exception) { failed = true }
@@ -286,8 +301,8 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
                         count = bb.getInt(1); total = bb.getLong(5); index = 0; done = 0; saved = 0 }
                     2 -> { need(14); drop()
                         cur = bb.getInt(1); size = bb.getLong(5); part = 0; index++
-                        name = String(b, 13, n - 13)
-                        if (!refused) target = runCatching { sink.create(cleanName(name), size) }.getOrNull()
+                        val (into, plain) = splitName(String(b, 13, n - 13)); name = plain
+                        if (!refused) target = runCatching { sink.create(cleanName(name), size, into) }.getOrNull()
                         if (!refused) ev.progress(false, name, index, count, done, total) }
                     3 -> { need(5); val k = n - 5; part += k; done += k; got.bytes = done; val t2 = System.nanoTime()
                         if (bb.getInt(1) == cur) target?.let { try { it.write(b, 5, k) } catch (e: Exception) { drop() } }
@@ -309,6 +324,11 @@ class Link(private val sock: Socket, private val inp: DataInputStream, private v
                     6 -> { need(2)
                         if (b[1] == 1.toByte()) { drop(); if (active) { active = false; ev.finished(false, saved, count, true) } }
                         else cancelSend() }
+                    8 -> { need(6); val id = bb.getInt(1); val op = b[5].toInt(); val body = b.copyOfRange(6, n)
+                        helpers.execute {
+                            val (st, r) = runCatching { ev.ask(op, body) }.getOrElse { 2 to ByteArray(0) }
+                            runCatching { put(9, ByteBuffer.allocate(5 + r.size).putInt(id).put(st.toByte()).put(r).array()) }
+                        } }
                     7 -> { polite = true; throw EOFException() }
                 }
             }

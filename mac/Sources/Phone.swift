@@ -21,16 +21,32 @@ enum Look {
 /// O celular no canto da tela: solte arquivos em cima dele e eles vão direto.
 final class PhoneView: NSView {
     private let hub: Hub
+    let browser: Browser
+    /// Grande: mostra a Galeria e os Arquivos. Pequeno: o celular de sempre.
+    var big = false { didSet {
+        guard big != oldValue else { return }
+        browser.isHidden = !big; shrink.isHidden = !big
+        if big { browser.show(files: browser.files) } else { browser.clear() }
+        needsLayout = true; needsDisplay = true
+    } }
+    private lazy var shrink = Tap("–") { [weak self] in (self?.window as? PhonePanel)?.toggle() }
     private var hot = false { didSet { if hot != oldValue { needsDisplay = true } } }
 
     init(_ h: Hub, _ r: NSRect) {
-        hub = h; super.init(frame: r)
+        hub = h; browser = Browser(h); super.init(frame: r)
+        addSubview(browser); addSubview(shrink); browser.isHidden = true; shrink.isHidden = true
         registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true); setAccessibilityRole(.group)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+
+    override func layout() {
+        super.layout()
+        browser.frame = bounds.insetBy(dx: 28, dy: 24)
+        shrink.frame = NSRect(x: bounds.width - 58, y: 27, width: 26, height: 22)
+    }
 
     override func draw(_ dirty: NSRect) {
         let body = bounds.insetBy(dx: 14, dy: 14), shape = NSBezierPath(roundedRect: body, xRadius: 28, yRadius: 28)
@@ -41,7 +57,12 @@ final class PhoneView: NSView {
 
         NSGraphicsContext.saveGraphicsState(); shape.addClip()
         let c = NSPoint(x: body.midX, y: body.minY + 118)
-        Look.glow.draw(fromCenter: c, radius: 0, toCenter: c, radius: 105, options: [])
+        Look.glow.draw(fromCenter: c, radius: 0, toCenter: c, radius: big ? 190 : 105, options: [])
+        if big {
+            NSGraphicsContext.restoreGraphicsState()
+            shape.lineWidth = hot ? 3 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
+            grip(body); setAccessibilityLabel("Celular \(hub.phone?.name ?? "")"); return
+        }
         func ring(_ r: CGFloat, _ a: CGFloat, _ w: CGFloat = 1) {
             let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
             p.lineWidth = w; Look.gold.withAlphaComponent(a).setStroke(); p.stroke()
@@ -69,34 +90,72 @@ final class PhoneView: NSView {
         Look.write(b, 12, Look.soft, .regular, in: NSRect(x: body.minX + 10, y: body.minY + 235, width: body.width - 20, height: 18))
         NSGraphicsContext.restoreGraphicsState()
         shape.lineWidth = hot ? 2.5 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
-        setAccessibilityLabel("Celular \(a), \(b)")
+        grip(body); setAccessibilityLabel("Celular \(a), \(b)")
     }
+
+    // MARK: Puxar pelo canto
+
+    private struct Corner { var left: Bool, top: Bool }
+    private func corner(_ p: NSPoint) -> Corner? {
+        let b = bounds.insetBy(dx: 6, dy: 6), z: CGFloat = 34
+        guard b.contains(p), p.x < b.minX + z || p.x > b.maxX - z, p.y < b.minY + z || p.y > b.maxY - z else { return nil }
+        return Corner(left: p.x < b.midX, top: p.y < b.midY)
+    }
+    /// Um arco dourado no canto virado para o centro da tela mostra por onde puxar.
+    private func grip(_ b: NSRect) {
+        guard let w = window, let s = w.screen?.visibleFrame else { return }
+        let left = w.frame.midX > s.midX, low = w.frame.midY > s.midY, r: CGFloat = 23
+        let c = NSPoint(x: left ? b.minX + 28 : b.maxX - 28, y: low ? b.maxY - 28 : b.minY + 28)
+        let a: CGFloat = left ? (low ? 90 : 180) : (low ? 0 : 270)
+        let p = NSBezierPath(); p.appendArc(withCenter: c, radius: r, startAngle: a + 18, endAngle: a + 72)
+        p.lineWidth = 3; p.lineCapStyle = .round; Look.gold.setStroke(); p.stroke()
+    }
+    override func hitTest(_ p: NSPoint) -> NSView? {
+        let h = super.hitTest(p)
+        return h != nil && h !== shrink && corner(convert(p, from: superview)) != nil ? self : h
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas(); trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { (corner(convert(e.locationInWindow, from: nil)) != nil ? NSCursor.crosshair : .arrow).set() }
+    override func mouseExited(with e: NSEvent) { NSCursor.arrow.set() }
+    private var pulling: (Corner, NSRect, NSPoint)?
+    override func mouseDragged(with e: NSEvent) {
+        guard let (c, f, m) = pulling, let w = window as? PhonePanel else { return }
+        let n = NSEvent.mouseLocation, dx = (n.x - m.x) * (c.left ? -1 : 1), dy = (n.y - m.y) * (c.top ? 1 : -1)
+        w.size(max(f.height + dy, (f.width + dx) / PhonePanel.ratio), from: f, keepRight: c.left, keepTop: !c.top)
+    }
+    override func mouseUp(with e: NSEvent) { if pulling != nil { pulling = nil; (window as? PhonePanel)?.settle() } }
 
     // Soltar arquivos
     private func urls(_ i: NSDraggingInfo) -> [URL] {
         i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
-    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { hot = hub.link != nil; return hot ? .copy : [] }
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { hot = hub.link != nil && !urls(i).isEmpty; return hot ? .copy : [] }
     override func draggingUpdated(_ i: NSDraggingInfo) -> NSDragOperation { hot ? .copy : [] }
     override func draggingExited(_ i: NSDraggingInfo?) { hot = false }
     override func draggingEnded(_ i: NSDraggingInfo) { hot = false }
     override func performDragOperation(_ i: NSDraggingInfo) -> Bool {
         let u = urls(i); hot = false
         guard !u.isEmpty else { return false }
-        hub.send(u); return true
+        hub.send(u, into: big ? browser.dropFolder : nil); return true
     }
 
     // Mover de lugar, abrir recebidos e menu
     override func mouseDown(with e: NSEvent) {
-        if e.clickCount == 2 { hub.showReceived() } else { window?.performDrag(with: e) }
+        if let c = corner(convert(e.locationInWindow, from: nil)), let w = window { pulling = (c, w.frame, NSEvent.mouseLocation); return }
+        if big { window?.performDrag(with: e) } else if e.clickCount == 2 { hub.showReceived() } else { window?.performDrag(with: e) }
     }
     override func menu(for e: NSEvent) -> NSMenu? {
         let m = NSMenu()
         func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; m.addItem(i) }
         if case .busy = hub.state { add("Cancelar envio", #selector(cancel)) }
+        add(big ? "Deixar pequeno" : "Ver fotos e arquivos", #selector(grow))
         add("Mostrar recebidos", #selector(show)); add("Desconectar", #selector(leave))
         return m
     }
+    @objc private func grow() { (window as? PhonePanel)?.toggle() }
     @objc private func cancel() { hub.cancel() }
     @objc private func show() { hub.showReceived() }
     @objc private func leave() { hub.disconnect() }
@@ -104,6 +163,7 @@ final class PhoneView: NSView {
 
 final class PhonePanel: NSPanel {
     let phone: PhoneView
+    static let small = NSSize(width: 178, height: 306), ratio: CGFloat = 178.0 / 306, line: CGFloat = 430
     init(_ hub: Hub) {
         let size = NSRect(x: 0, y: 0, width: 178, height: 306)
         phone = PhoneView(hub, size)
@@ -113,10 +173,35 @@ final class PhonePanel: NSPanel {
         isReleasedWhenClosed = false; contentView = phone
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSWindow.didMoveNotification, object: self)
     }
+    // Com o celular grande a seleção e a rolagem precisam da janela; o app em uso continua na frente.
+    override var canBecomeKey: Bool { phone.big }
+
+    /// Muda o tamanho mantendo a proporção de celular e o canto oposto parado.
+    func size(_ height: CGFloat, from f: NSRect, keepRight: Bool, keepTop: Bool, animate: Bool = false) {
+        let s = (screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        let h = min(max(height, Self.small.height), s), w = (h * Self.ratio).rounded()
+        placing = true; defer { placing = false }
+        phone.big = h >= Self.line
+        setFrame(NSRect(x: keepRight ? f.maxX - w : f.minX, y: keepTop ? f.maxY - h : f.minY, width: w, height: h), display: true, animate: animate)
+    }
+    /// Soltou no meio do caminho: volta ao pequeno. Grande: lembra o tamanho.
+    func settle() {
+        if frame.height < Self.line { fit(Self.small.height); moved() } else { UserDefaults.standard.set(Double(frame.height), forKey: "altura") }
+    }
+    private func fit(_ h: CGFloat) {
+        let s = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
+        size(h, from: frame, keepRight: frame.midX > s.midX, keepTop: frame.midY > s.midY, animate: isVisible)
+    }
+    func toggle() {
+        if phone.big { fit(Self.small.height); moved() }
+        else { let h = UserDefaults.standard.double(forKey: "altura"); fit(h >= Self.line ? h : 640); makeKeyAndOrderFront(nil) }
+    }
+
     private var placing = false
-    @objc private func moved() { if !placing && isVisible { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugar") } }
+    @objc private func moved() { phone.needsDisplay = true; if !placing && isVisible && !phone.big { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugar") } }
     func place() {
         placing = true; defer { placing = false }
+        phone.big = false; setContentSize(Self.small)
         let s = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         var o = NSPoint(x: s.maxX - frame.width - 8, y: s.minY + 8)
         if let t = UserDefaults.standard.string(forKey: "lugar") {

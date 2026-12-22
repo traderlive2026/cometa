@@ -21,6 +21,9 @@ object Hub {
     val meter = Meter()
     /** Diagnóstico do último envio, para o menu "Detalhes da velocidade". */
     var report = ""
+    /** O Mac pediu para ver os arquivos e falta a pessoa liberar no Android. */
+    var wantFiles = false
+    var poke: () -> Unit = {}
     val watchers = LinkedHashSet<() -> Unit>()
     var stop: () -> Unit = {}
     var cancel: () -> Unit = {}

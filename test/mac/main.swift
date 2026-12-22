@@ -1,0 +1,30 @@
+import AppKit
+// Sobe o núcleo e desenha o celular de verdade, conversando com um "celular" de teste. Uso: visual <pasta das imagens>
+let out = URL(fileURLWithPath: CommandLine.arguments[1])
+MainActor.assumeIsolated {
+    let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+    let hub = Hub(), panel = PhonePanel(hub)
+    hub.changed = { panel.phone.needsDisplay = true; panel.phone.browser.update(); if hub.link != nil && !panel.isVisible { panel.place(); panel.orderFrontRegardless() } }
+    hub.askPair = { p in print("codigo", p.code); p.answer(true) }
+    hub.start()
+    func shot(_ n: String) {
+        let v = panel.phone; v.layoutSubtreeIfNeeded(); v.display()
+        let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r)
+        try! r.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent(n + ".png")); print("foto", n, v.bounds.size)
+    }
+    func at(_ s: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: f) }
+    func wait() {
+        guard hub.link != nil else { at(0.3, wait); return }
+        at(0.5) { shot("1-pequeno"); panel.toggle() }
+        at(4) { shot("2-galeria"); panel.phone.browser.show(files: true) }
+        at(6) { shot("3-arquivos"); panel.phone.browser.enter("DCIM/Camera") }
+        at(8) { shot("4-pasta")
+            hub.pull("DCIM/Camera/foto 1.jpg", dir: false, to: out.appendingPathComponent("puxada.jpg")) { print("puxou arquivo", $0 == nil) }
+            hub.pull("Documentos", dir: true, to: out.appendingPathComponent("Docs")) { print("puxou pasta", $0 == nil) }
+            hub.pull("naoexiste", dir: false, to: out.appendingPathComponent("x")) { print("inexistente falha", $0 != nil) }
+            hub.pull("Vazia", dir: true, to: out.appendingPathComponent("Vazia")) { print("pasta vazia", $0 == nil) } }
+        at(11) { hub.send([out.appendingPathComponent("puxada.jpg")], into: "Documentos") }
+        at(14) { panel.toggle(); shot("5-pequeno de novo"); hub.link?.close(); exit(0) }
+    }
+    wait(); app.run()
+}

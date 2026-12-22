@@ -267,6 +267,13 @@ enum Server {
 
 struct Item { var name: String; var url: URL; var size: Int64 }
 
+/// Um nome pode vir com destino: \u{1}destino\u{1}nome.
+func splitName(_ raw: String) -> (tag: String?, name: String) {
+    guard raw.hasPrefix("\u{1}"), let e = raw.dropFirst().firstIndex(of: "\u{1}") else { return (nil, raw) }
+    return (String(raw[raw.index(after: raw.startIndex)..<e]), String(raw[raw.index(after: e)...]))
+}
+func tagged(_ tag: String, _ name: String) -> String { "\u{1}\(tag)\u{1}\(name)" }
+
 protocol Target: AnyObject { func write(_ d: Data) throws; func commit() throws; func abort() }
 
 struct Progress { var sending: Bool; var name: String; var index: Int; var count: Int; var done: Int64; var total: Int64 }
@@ -274,10 +281,12 @@ struct Outcome { var sending: Bool; var ok: Int; var count: Int; var cancelled: 
 
 /// Conexão cifrada, usada nos dois sentidos ao mesmo tempo. Parada, não gasta processador.
 final class Link {
-    var create: (String, Int64) throws -> Target = { _, _ in throw WireError.invalid }
+    var create: (String, Int64, String?) throws -> Target = { _, _, _ in throw WireError.invalid }
     var progress: (Progress) -> Void = { _ in }
     var finished: (Outcome) -> Void = { _ in }
     var closed: () -> Void = {}
+    /// O celular avisou que vale a pena olhar de novo.
+    var poked: () -> Void = {}
 
     private let sock: Sock, sk: SymmetricKey, rk: SymmetricKey
     private var sn: UInt64 = 0, rn: UInt64 = 0
@@ -286,6 +295,7 @@ final class Link {
     // Protegidos por `gate`.
     private var waiting = Set<Int>(), okCount = 0, isOpen = true, stopSend = false, refused = false
     private var nextId = 1
+    private var asks: [Int: (Int, Data) -> Void] = [:], nextAsk = 1   // protegidos por `gate`
 
     init(_ s: Sock, sendKey: Data, recvKey: Data) { sock = s; sk = SymmetricKey(data: sendKey); rk = SymmetricKey(data: recvKey) }
 
@@ -294,6 +304,20 @@ final class Link {
         t.qualityOfService = .userInitiated; t.name = "cometa.le"; t.start()
     }
     func send(_ items: [Item]) { if !items.isEmpty { queue.async { [self] in sendBatch(items) } } }
+    /// Pergunta algo ao celular. Situação: 0 certo, 1 falta liberar no celular, 2 erro, 3 sem resposta.
+    func ask(_ op: UInt8, _ body: Data, _ done: @escaping (Int, Data) -> Void) {
+        let id = with { () -> Int in let i = nextAsk; nextAsk += 1; if isOpen { asks[i] = done; return i }; return -1 }
+        guard id > 0 else { done(3, Data()); return }
+        askQueue.async { [self] in
+            var b = Data(); b.be32(id); b.append(op); b.append(body)
+            if (try? put(8, b)) == nil { answered(id, 3, Data()) }
+        }
+        // Um Cometa antigo no celular não responde.
+        askQueue.asyncAfter(deadline: .now() + 25) { [weak self] in self?.answered(id, 3, Data()) }
+    }
+    private let askQueue = DispatchQueue(label: "cometa.pede", qos: .userInitiated)
+    private func answered(_ id: Int, _ st: Int, _ d: Data) { if let f = with({ asks.removeValue(forKey: id) }) { f(st, d) } }
+
     func cancelSend() { with { stopSend = true; gate.broadcast() } }
     func cancelReceive() { with { refused = true }; try? put(6, Data([2])) }
     func close() { try? put(7); shut() }
@@ -302,7 +326,10 @@ final class Link {
     private func shut() {
         let was = with { () -> Bool in let o = isOpen; isOpen = false; gate.broadcast(); return o }
         guard was else { return }
-        sock.close(); closed()
+        sock.close()
+        let left = with { () -> [(Int, Data) -> Void] in let l = Array(asks.values); asks = [:]; return l }
+        left.forEach { $0(3, Data()) }
+        closed()
     }
     private func nonce(_ n: UInt64) throws -> AES.GCM.Nonce {
         var d = Data(count: 4); withUnsafeBytes(of: n.bigEndian) { d.append(contentsOf: $0) }
@@ -326,10 +353,10 @@ final class Link {
             var done: Int64 = 0
             for (i, it) in items.enumerated() {
                 if with({ stopSend }) { break }
-                let id = nextId; nextId += 1
+                let id = nextId, shown = splitName(it.name).name; nextId += 1
                 with { _ = waiting.insert(id) }
                 var b = Data(); b.be32(id); b.be64(it.size); b.append(contentsOf: it.name.utf8); try put(2, b)
-                progress(Progress(sending: true, name: it.name, index: i + 1, count: items.count, done: done, total: total))
+                progress(Progress(sending: true, name: shown, index: i + 1, count: items.count, done: done, total: total))
                 var failed = false
                 if let f = try? FileHandle(forReadingFrom: it.url) {
                     defer { try? f.close() }
@@ -340,7 +367,7 @@ final class Link {
                         var m = Data(capacity: part.count + 4); m.be32(id); m.append(part)
                         try put(3, m)
                         done += Int64(part.count)
-                        progress(Progress(sending: true, name: it.name, index: i + 1, count: items.count, done: done, total: total))
+                        progress(Progress(sending: true, name: shown, index: i + 1, count: items.count, done: done, total: total))
                     }
                 } else { failed = true }
                 if !with({ stopSend }) || failed { var e = Data(); e.be32(id); e.append(failed ? 1 : 0); try put(4, e) }
@@ -376,8 +403,8 @@ final class Link {
             case 2:
                 try need(14); drop()
                 cur = b.u32(1); size = b.i64(5); got = 0; index += 1
-                name = String(decoding: b.dropFirst(13), as: UTF8.self)
-                if !with({ refused }) { target = try? create(cleanName(name), size) }
+                let full = splitName(String(decoding: b.dropFirst(13), as: UTF8.self)); name = full.name
+                if !with({ refused }) { target = try? create(cleanName(name), size, full.tag) }
                 tell()
             case 3:
                 try need(5); let k = b.count - 5; got += Int64(k); done += Int64(k)
@@ -404,6 +431,8 @@ final class Link {
                     if active { active = false; finished(Outcome(sending: false, ok: saved, count: count, cancelled: true)) }
                 } else { cancelSend() }
             case 7: return false
+            case 9: try need(6); answered(b.u32(1), Int(b[b.startIndex + 5]), b.cut(6, b.count))
+            case 10: poked()
             default: break
             }
             return true
@@ -477,4 +506,51 @@ func expand(_ urls: [URL]) -> [Item] {
         }
     }
     return out
+}
+
+// MARK: Puxar do celular
+
+/// O que foi puxado do celular e onde cada coisa deve cair.
+final class Pulls {
+    private struct One { var group: Int; var dest: URL; var dir: Bool; var bad = false; var done: (Error?) -> Void }
+    private let lock = NSLock()
+    private var all: [Int: One] = [:], next = 1, active: Int?
+    private func with<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
+
+    func add(group: Int, dest: URL, dir: Bool, done: @escaping (Error?) -> Void) -> Int {
+        with { let k = next; next += 1; all[k] = One(group: group, dest: dest, dir: dir, done: done); return k }
+    }
+    private func end(_ k: Int, _ e: Error?) { if let o = with({ all.removeValue(forKey: k) }) { o.done(e) } }
+
+    /// Chamado para cada arquivo que chega com número. Número desconhecido é recusado.
+    func target(_ tag: String, _ name: String) throws -> Target {
+        guard let k = Int(tag), let o = with({ () -> One? in let o = all[k]; if let o { active = o.group }; return o }) else { throw WireError.invalid }
+        let t = o.dir ? try FileTarget(folder: o.dest, name: name)
+                      : try FileTarget(folder: o.dest.deletingLastPathComponent(), name: o.dest.lastPathComponent)
+        return Watched(t) { [weak self] ok in
+            guard let self else { return }
+            if !o.dir { self.end(k, ok ? nil : WireError.closed) } else if !ok { self.with { self.all[k]?.bad = true } }
+        }
+    }
+    /// Acabou uma leva: o que era dela e não chegou, não chega mais.
+    func batchEnded(_ whole: Bool) {
+        guard let g = with({ () -> Int? in let a = active; active = nil; return a }) else { return }
+        for (k, o) in with({ all.filter { $0.value.group == g } }) { end(k, whole && o.dir && !o.bad ? nil : WireError.closed) }
+    }
+    func missing(_ k: [Int]) { k.forEach { end($0, WireError.closed) } }
+    func empty(_ k: [Int]) {
+        for i in k { if let o = with({ all[i] }) {
+            do { try FileManager.default.createDirectory(at: o.dest, withIntermediateDirectories: true); end(i, nil) } catch { end(i, error) }
+        } }
+    }
+    func fail(group: Int) { for k in with({ all.filter { $0.value.group == group }.map(\.key) }) { end(k, WireError.closed) } }
+    func failAll() { for k in with({ Array(all.keys) }) { end(k, WireError.closed) } }
+
+    private final class Watched: Target {
+        let t: FileTarget, end: (Bool) -> Void
+        init(_ t: FileTarget, _ e: @escaping (Bool) -> Void) { self.t = t; end = e }
+        func write(_ d: Data) throws { try t.write(d) }
+        func commit() throws { do { try t.commit() } catch { t.abort(); end(false); throw error }; end(true) }
+        func abort() { t.abort(); end(false) }
+    }
 }
