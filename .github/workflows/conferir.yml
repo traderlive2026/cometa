@@ -16,7 +16,10 @@ jobs:
           (./mac/montar.sh universal
           rm -rf /tmp/v; mkdir /tmp/v; cp mac/Sources/*.swift /tmp/v/; cp test/mac/main.swift /tmp/v/main.swift
           xcrun swiftc -swift-version 5 -O /tmp/v/*.swift -o /tmp/visual
-          cd test/jvm && ../../android/gradlew -q -p . installDist
+          cd test/jvm; for i in 1 2 3 4 5; do ../../android/gradlew -q -p . installDist > /tmp/g.txt 2>&1 && break; sleep 8; done; tail -3 /tmp/g.txt
+          mkdir -p /tmp/p /tmp/d; cp ../../mac/Sources/Core.swift /tmp/p/; cp ../servidor.swift /tmp/p/main.swift; xcrun swiftc -swift-version 5 -O /tmp/p/*.swift -o /tmp/peer
+          head -c 7000000 /dev/urandom > /tmp/p/a.bin
+          (/tmp/peer /tmp/d /tmp/p/a.bin > /tmp/peer.txt 2>&1 &); sleep 1; build/install/teste/bin/teste /tmp/c /tmp/p/a.bin; pkill peer; sleep 1; cmp /tmp/p/a.bin /tmp/d/enviados/a.bin && cmp /tmp/p/a.bin /tmp/c/a.bin && echo IDENTICOS
           CLASSPATH="$(ls build/install/teste/lib/*.jar | tr '\n' ':')" java br.com.cometa.app.Celular /tmp/f & 
           sleep 1; cd "$GITHUB_WORKSPACE"
           (sleep 75; pkill visual) & /tmp/visual /tmp/r; wait %1
