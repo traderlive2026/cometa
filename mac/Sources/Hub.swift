@@ -58,6 +58,7 @@ final class Hub {
                 if let ok { store.save(ok) }
                 DispatchQueue.main.async { self.pairDone(p, ok != nil) }
             case .link(let k, let p): DispatchQueue.main.async { self.attach(k, p) }
+            case .delivery(let k, _): DispatchQueue.main.async { self.receive(k) }
             }
         }
         publish(l.port)
@@ -106,6 +107,91 @@ final class Hub {
             DispatchQueue.main.async { if let self, self.link === k { self.link = nil; self.phone = nil; self.state = .idle } }
         }
         k.start(); state = .idle
+    }
+
+    /// Outro computador veio entregar arquivos: não mexe no celular conectado.
+    private func receive(_ k: Link) {
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        var targets: [FileTarget] = []           // só a thread de leitura mexe
+        k.create = { n, _, tag in
+            guard tag == nil else { throw WireError.invalid }
+            let t = try FileTarget(folder: folder, name: n); targets.append(t); return t
+        }
+        k.finished = { [weak self] o in
+            guard !o.sending else { return }
+            let saved = targets.map(\.final).filter { FileManager.default.fileExists(atPath: $0.path) }; targets = []
+            DispatchQueue.main.async { if let self, !saved.isEmpty { self.received = saved; NSSound(named: "Glass")?.play() } }
+        }
+        k.start()
+    }
+
+    // MARK: Ir até um aparelho por perto
+
+    /// Conecta (autorizando na primeira vez) e envia [files]. [say]: o que está acontecendo, para a janela.
+    func reach(_ d: Nearby, files: [URL], say: @escaping (String) -> Void, done: @escaping (Bool) -> Void) {
+        let computer = d.computer
+        if !computer, phone?.id == d.id { if !files.isEmpty { send(files) }; done(true); return }
+        guard !reaching.contains(d.id) else { return }
+        reaching.insert(d.id); say("Conectando a \(d.name)…")
+        let me = store.me, name = self.name, store = self.store
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            func open(_ peer: Peer) throws -> Link {
+                let s = try d.dial()
+                do { return try Client.connect(s, id: me, peer: peer, computer: computer) } catch { s.close(); throw error }
+            }
+            var peer = store.peer(d.id), link: Link?, why = "\(d.name) não respondeu"
+            do {
+                if let p = peer {
+                    do { link = try open(p) } catch WireError.notAuthorized { store.forget(p.id); peer = nil }
+                }
+                if peer == nil {
+                    let s = try d.dial()
+                    let pairing = try Client.pair(s, id: me, name: name)
+                    DispatchQueue.main.async { say("Confira o número nos dois aparelhos"); self.askPair(pairing) }
+                    let ok = pairing.wait()
+                    DispatchQueue.main.async { self.pairDone(pairing, ok != nil) }
+                    if let ok, ok.id == d.id {
+                        store.save(ok); peer = ok
+                        // O outro lado pode levar um instante para guardar a autorização.
+                        for _ in 0..<5 where link == nil { Thread.sleep(forTimeInterval: 0.3); link = try? open(ok) }
+                    } else { why = "Não foi autorizado" }
+                }
+            } catch {}
+            DispatchQueue.main.async {
+                self.reaching.remove(d.id)
+                guard let k = link, let p = peer else { say(why); done(false); return }
+                if computer { self.deliver(k, to: d.name, files, say: say, done: done) }
+                else {
+                    if self.phone?.id == p.id { DispatchQueue.global().async { k.close() } } else { self.attach(k, p) }
+                    if !files.isEmpty { self.send(files) }
+                    say(""); done(true)
+                }
+            }
+        }
+    }
+    private var reaching = Set<Data>()
+
+    private func deliver(_ k: Link, to name: String, _ files: [URL], say: @escaping (String) -> Void, done: @escaping (Bool) -> Void) {
+        var last = 0.0
+        k.progress = { p in
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - last > 0.2, p.total > 0 else { return }
+            last = now
+            DispatchQueue.main.async { say("Enviando para \(name)… \(p.done * 100 / p.total)%") }
+        }
+        var over = false
+        func end(_ t: String, _ ok: Bool) { DispatchQueue.main.async { if !over { over = true; say(t); done(ok) } } }
+        k.finished = { [weak k] o in
+            let good = o.ok == o.count && !o.cancelled
+            end(good ? "Enviado para \(name)" : "Chegaram \(o.ok) de \(o.count)", good)
+            k?.close()
+        }
+        k.closed = { end("A conexão com \(name) caiu", false) }
+        k.start()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let items = expand(files)
+            if items.isEmpty { end("Nada para enviar", false); k.close() } else { k.send(items) }
+        }
     }
 
     private func finish(_ o: Outcome, _ saved: [URL]) {

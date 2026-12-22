@@ -12,6 +12,9 @@ import Glibc
 private let streamType = Int32(SOCK_STREAM.rawValue)
 #endif
 
+// `Client.connect` tem o mesmo nome da chamada do sistema.
+private let sysConnect = connect
+
 // Núcleo sem interface: também é compilado e testado fora do Mac.
 
 let chunk = 256 * 1024
@@ -210,7 +213,12 @@ final class Pairing: NSObject {
     private let answered = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var choice: Bool?
-    init(_ s: Sock, _ t: Data, _ code: String, _ peer: Peer) { sock = s; self.t = t; self.code = code; self.peer = peer }
+    private let mine: String, other: String
+    /// [server]: quem foi encontrado. Muda só o rótulo de cada confirmação.
+    init(_ s: Sock, _ t: Data, _ code: String, _ peer: Peer, server: Bool = true) {
+        sock = s; self.t = t; self.code = code; self.peer = peer
+        mine = server ? "ok-s" : "ok-c"; other = server ? "ok-c" : "ok-s"
+    }
 
     func answer(_ ok: Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -223,15 +231,16 @@ final class Pairing: NSObject {
         }
         defer { sock.close() }
         do {
-            try sock.frame(Data([1]), Crypt.hmac(peer.key, "ok-s", t))
+            try sock.frame(Data([1]), Crypt.hmac(peer.key, mine, t))
             sock.timeout(120)
             let r = try sock.frame()
-            return r.count == 33 && r[0] == 1 && Crypt.same(r.cut(1, 33), peer.key, "ok-c", t) ? peer : nil
+            return r.count == 33 && r[0] == 1 && Crypt.same(r.cut(1, 33), peer.key, other, t) ? peer : nil
         } catch { return nil }
     }
 }
 
-enum Incoming { case pairing(Pairing), link(Link, Peer) }
+/// link: um celular que fica conectado. delivery: outro computador que veio só entregar arquivos.
+enum Incoming { case pairing(Pairing), link(Link, Peer), delivery(Link, Peer) }
 
 enum Server {
     static func accept(_ s: Sock, id: Data, name: String, peer: (Data) -> Peer?) throws -> Incoming {
@@ -252,14 +261,80 @@ enum Server {
                                     Peer(id: cid, name: who.isEmpty ? "Celular" : String(who.prefix(60)),
                                          key: Crypt.hkdf(z, t, "cometa par chave", 32))))
         }
-        guard f1[4] == 2, f1.count == 118 else { throw WireError.invalid }
+        guard f1[4] == 2 || f1[4] == 3, f1.count == 118 else { throw WireError.invalid }
         guard let p = peer(cid) else { try s.frame(Data([0])); s.close(); throw WireError.notAuthorized }
         let f2 = pk + n, t = Crypt.transcript(f1, f2)
         try s.frame(f2, Crypt.hmac(p.key, "s", t))
         guard Crypt.same(try s.frame(), p.key, "c", t) else { s.close(); throw WireError.notAuthorized }
         let z = try Crypt.agree(keys, f1.cut(21, 86)) + p.key
         s.timeout(0)
-        return .link(Link(s, sendKey: Crypt.hkdf(z, t, "s2c", 32), recvKey: Crypt.hkdf(z, t, "c2s", 32)), p)
+        let k = Link(s, sendKey: Crypt.hkdf(z, t, "s2c", 32), recvKey: Crypt.hkdf(z, t, "c2s", 32))
+        return f1[4] == 3 ? .delivery(k, p) : .link(k, p)
+    }
+}
+
+/// O lado que encontrou e conecta: o Mac chamando um celular, tablet, TV ou outro computador.
+enum Client {
+    static func dial(_ host: String, _ port: UInt16, ms: Int32 = 2500) throws -> Sock {
+        var hint = addrinfo(); hint.ai_socktype = streamType; hint.ai_flags = AI_NUMERICSERV
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hint, &list) == 0 else { throw WireError.closed }
+        defer { freeaddrinfo(list) }
+        var next = list
+        while let a = next {
+            next = a.pointee.ai_next
+            let fd = socket(a.pointee.ai_family, streamType, 0)
+            guard fd >= 0 else { continue }
+            let s = Sock(fd)  // se não conectar, o descritor é liberado junto
+            #if canImport(Darwin)
+            roomy(fd, SO_RCVBUF)
+            #endif
+            let flags = fcntl(fd, F_GETFL, 0)
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+            var ok = sysConnect(fd, a.pointee.ai_addr, a.pointee.ai_addrlen) == 0
+            if !ok && errno == EINPROGRESS {
+                var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                if poll(&p, 1, ms) == 1 {
+                    var err: Int32 = 0; var n = socklen_t(4)
+                    ok = getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &n) == 0 && err == 0
+                }
+            }
+            if ok { _ = fcntl(fd, F_SETFL, flags); return s }
+        }
+        throw WireError.closed
+    }
+
+    static func pair(_ s: Sock, id: Data, name: String) throws -> Pairing {
+        s.timeout(15)
+        let keys = P256.KeyAgreement.PrivateKey(), pk = keys.publicKey.x963Representation, n = Data.random(32)
+        let f3 = pk + n
+        let f1 = magic + Data([1]) + id + Crypt.sha(f3) + Data(name.utf8.prefix(200))
+        try s.frame(f1)
+        let f2 = try s.frame()
+        guard f2.count >= 113 else { throw WireError.invalid }
+        try s.frame(f3)
+        let z = try Crypt.agree(keys, f2.cut(0, 65)), t = Crypt.transcript(f1, f2, f3)
+        let c = Crypt.hkdf(z, t, "cometa par codigo", 4).u32(0) % 1_000_000
+        let who = String(decoding: f2.cut(113, f2.count), as: UTF8.self)
+        return Pairing(s, t, String(format: "%06d", c),
+                       Peer(id: f2.cut(97, 113), name: who.isEmpty ? "Aparelho" : String(who.prefix(60)),
+                            key: Crypt.hkdf(z, t, "cometa par chave", 32)), server: false)
+    }
+
+    /// [computer]: entrega entre computadores, que não vira o "celular conectado" do outro lado.
+    static func connect(_ s: Sock, id: Data, peer: Peer, computer: Bool) throws -> Link {
+        s.timeout(10)
+        let keys = P256.KeyAgreement.PrivateKey()
+        let f1 = magic + Data([computer ? 3 : 2]) + id + keys.publicKey.x963Representation + Data.random(32)
+        try s.frame(f1)
+        let r = try s.frame()
+        guard r.count == 129 else { throw WireError.notAuthorized }
+        let f2 = r.cut(0, 97), t = Crypt.transcript(f1, f2)
+        guard Crypt.same(r.cut(97, 129), peer.key, "s", t) else { throw WireError.notAuthorized }
+        try s.frame(Crypt.hmac(peer.key, "c", t))
+        let z = try Crypt.agree(keys, f2.cut(0, 65)) + peer.key
+        s.timeout(0)
+        return Link(s, sendKey: Crypt.hkdf(z, t, "c2s", 32), recvKey: Crypt.hkdf(z, t, "s2c", 32))
     }
 }
 

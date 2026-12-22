@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private lazy var panel = PhonePanel(hub)
     private var hidden = false
+    private lazy var radar = Radar(hub)
     private var asking: (Pairing, NSAlert)?
     private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
 
@@ -43,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard asking == nil else { p.answer(false); return }
         let a = NSAlert()
         a.messageText = "Autorizar \(p.peer.name)?"
-        a.informativeText = "Confira se o celular mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso ele conecta e envia sem perguntar."
+        a.informativeText = "Confira se o outro aparelho mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso os dois conectam e enviam sem perguntar."
         a.addButton(withTitle: "É igual, autorizar"); a.addButton(withTitle: "Não autorizar")
         a.buttons[0].keyEquivalent = ""       // ninguém autoriza sem querer apertando Enter
         a.window.level = .floating
@@ -78,16 +79,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(hidden ? "Mostrar o celular na tela" : "Esconder o celular da tela", #selector(toggle))
             add("Desconectar", #selector(leave))
         } else { add("Nenhum celular conectado", nil) }
+        add("Dispositivos por perto", #selector(nearby))
         add("Mostrar recebidos", #selector(received)); m.addItem(.separator())
         let ps = hub.store.peers
         if !ps.isEmpty {
             let sub = NSMenu(); for (i, p) in ps.enumerated() { add("Esquecer \(p.name)", #selector(forget(_:)), to: sub, tag: i) }
-            let i = NSMenuItem(title: "Celulares autorizados", action: nil, keyEquivalent: ""); i.submenu = sub; m.addItem(i)
+            let i = NSMenuItem(title: "Aparelhos autorizados", action: nil, keyEquivalent: ""); i.submenu = sub; m.addItem(i)
         }
         add("Abrir quando ligar o Mac", #selector(login), on: SMAppService.mainApp.status == .enabled)
         add("Procurar atualização", #selector(checkNow)); m.addItem(.separator())
         add("Cometa \(version)", nil); add("Sair", #selector(quit))
     }
+    @objc private func nearby() { radar.open() }
     @objc private func toggle() { hidden.toggle(); refresh() }
     @objc private func leave() { hub.disconnect() }
     @objc private func received() { hub.showReceived() }

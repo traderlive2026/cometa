@@ -21,6 +21,14 @@ object Par {
     @JvmStatic fun main(a: Array<String>) {
         val dir = File("/tmp/par").apply { deleteRecursively(); mkdirs() }; val id = ByteArray(16) { 7 }
         val data = ByteArray(9_000_000).also { java.util.Random(1).nextBytes(it) }
+        if (a.firstOrNull() == "porta") {   // faz o papel do Android para o Mac cliente
+            val ss = ServerSocket(47801); val peers = ArrayList<Peer>(); val ev = Ev("android"); println("pronto"); System.out.flush()
+            while (true) { val s = ss.accept(); Thread { runCatching {
+                when (val i = Server.accept(s, ByteArray(16) { 9 }, "Tablet") { k -> peers.firstOrNull { it.id.contentEquals(k) } }) {
+                    is Incoming.Pair -> { println("codigo ${i.p.code} ${i.p.who}"); i.p.finish(true)?.let { peers.add(it) }; println("autorizados ${peers.size}") }
+                    is Incoming.Linked -> i.make(sink(File(dir, "mac")), ev).also { it.start(); println("conectado") }
+                } }.onFailure { println(it); s.close() }; System.out.flush() }.start() }
+        }
         if (a.isNotEmpty()) {
             fun con() = Socket().apply { connect(InetSocketAddress("127.0.0.1", a[0].toInt()), 5000) }
             val p = Client.pair(con(), id, "Xiaomi Pad 7"); println("codigo ${p.code}"); System.out.flush()
