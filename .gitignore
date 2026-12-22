@@ -13,3 +13,4 @@ test/jvm/.kotlin/
 .DS_Store
 *.dmg
 _to_delete/
+windows/saida/

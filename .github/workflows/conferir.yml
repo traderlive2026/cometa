@@ -33,3 +33,36 @@ jobs:
       - run: |
           cd /tmp/r && git init -q && git checkout -q -b imagens && git add -A && git -c user.name=teste -c user.email=teste@users.noreply.github.com commit -qm teste
           git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" imagens
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - shell: bash
+        run: |
+          set +e; mkdir -p /c/r /c/f
+          (powershell -File windows/montar.ps1 -Teste
+          pip install -q zeroconf
+          cd test/jvm; for i in 1 2 3 4 5; do ../../android/gradlew.bat -q -p . installDist > /tmp/g.txt 2>&1 && break; sleep 8; done; tail -3 /tmp/g.txt
+          CP="$(ls -1 build/install/teste/lib/*.jar | while read j; do cygpath -w "$j"; done | tr '\n' ';')"
+          java -cp "$CP" br.com.cometa.app.Par porta > /tmp/android.txt 2>&1 &
+          java -cp "$CP" br.com.cometa.app.Celular 'C:\f' > /tmp/celular.txt 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          python test/windows/tv.py > /tmp/tv.txt 2>&1 &
+          sleep 3
+          timeout 130 windows/saida/Visual.exe 'C:\r'
+          echo "--- celular"; cat /tmp/celular.txt; echo "--- android"; cat /tmp/android.txt; echo "--- tv"; cat /tmp/tv.txt
+          find /c/r /c/f/Documentos /c/tmp/par
+          taskkill //F //IM java.exe //IM python.exe
+          echo "--- instalar"
+          windows/saida/Cometa.exe & sleep 10
+          powershell -Command "Get-Process Cometa | Select-Object Path, @{n='MB';e={[int](\$_.PrivateMemorySize64/1MB)}}, CPU | Format-List"
+          ls "$LOCALAPPDATA/Cometa" "$APPDATA/Microsoft/Windows/SendTo" "$APPDATA/Microsoft/Windows/Start Menu/Programs" | grep -i cometa
+          "$LOCALAPPDATA/Cometa/Cometa.exe" --enviar "$(cygpath -w "$GITHUB_WORKSPACE/README.md")"; echo "segunda abertura saiu $?"
+          sleep 2; powershell -Command "(Get-Process Cometa | Measure-Object).Count"
+          taskkill //F //IM Cometa.exe) > /tmp/saida.txt 2>&1
+          cp /tmp/saida.txt /c/r/
+          cd /c/r && git init -q && git checkout -q -b imagens-windows && git add -A && git -c user.name=teste -c user.email=teste@users.noreply.github.com commit -qm teste
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" imagens-windows
