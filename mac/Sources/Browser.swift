@@ -156,7 +156,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
             Look.gold.withAlphaComponent(0.2).setFill(); NSRect(x: 0, y: y + 15, width: w - 94, height: 2).fill()
             Look.gold.setFill(); NSRect(x: 0, y: y + 15, width: (w - 94) * f, height: 2).fill()
         case .done(let a, let b, _): Look.write(b.isEmpty ? a : "\(a) · \(b)", 12, Look.gold, .medium, in: NSRect(x: 0, y: y, width: w, height: 17))
-        case .idle: Look.write("Arraste para o Mac ou solte aqui", 11, Look.soft, .regular, in: NSRect(x: 0, y: y, width: w, height: 16))
+        case .idle: if note != Self.gone { Look.write("Arraste para o Mac ou solte aqui", 11, Look.soft, .regular, in: NSRect(x: 0, y: y, width: w, height: 16)) }
         }
     }
     func update() { if case .busy = hub.state { stop.isHidden = false } else { stop.isHidden = true }; needsDisplay = true }

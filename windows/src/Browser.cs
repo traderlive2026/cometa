@@ -211,7 +211,7 @@ namespace Cometa
                 Pill(g, Stop, "Cancelar", false, true);
             }
             else if (hub.State == State.Done) Look.Write(g, hub.DoneB.Length == 0 ? hub.DoneA : hub.DoneA + " · " + hub.DoneB, 12, Look.Gold, true, new RectangleF(0, line, W, 20));
-            else Look.Write(g, "Arraste para o computador ou solte aqui", 11, Look.Soft, false, new RectangleF(0, line, W, 18));
+            else if (note != Gone) Look.Write(g, "Arraste para o computador ou solte aqui", 11, Look.Soft, false, new RectangleF(0, line, W, 18));
             if (hub.Computer)
             {
                 // De um computador só aparece a pasta Downloads.
