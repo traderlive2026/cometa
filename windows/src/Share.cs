@@ -90,6 +90,8 @@ namespace Cometa
                 else if (at != null && Directory.Exists(at) && at != root)
                 {
                     var found = Files.Expand(new[] { at });
+                    // Um atalho de arquivo lá dentro não pode levar para fora da pasta, nem os ocultos saem junto.
+                    found.RemoveAll(f => f.Name.Contains("/.") || (File.GetAttributes(f.Path) & FileAttributes.ReparsePoint) != 0);
                     foreach (var f in found)
                     {
                         // O nome vem como "pasta/dentro/arquivo"; quem pediu com número já sabe a pasta.
