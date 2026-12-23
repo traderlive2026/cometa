@@ -7,8 +7,12 @@ permissions:
   contents: write
 jobs:
   mac:
-    runs-on: macos-15-intel   # a fila dos Macs Intel anda quando a dos outros está cheia
-    timeout-minutes: 15
+    # Vários tipos de Mac ao mesmo tempo: vale o primeiro que o GitHub liberar.
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [macos-26, macos-14, macos-15-intel]
+    runs-on: ${{ matrix.maquina }}
     steps:
       - uses: actions/checkout@v4
       - run: |
