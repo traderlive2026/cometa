@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # a fila dos Macs Intel anda quando a dos outros está cheia
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
