@@ -47,7 +47,7 @@ enum Updater {
                 guard fm.isWritableFile(atPath: me.deletingLastPathComponent().path), !me.path.contains("/AppTranslocation/") else {
                     throw Fail(why: "Coloque o Cometa na pasta Aplicativos e tente de novo.")
                 }
-                guard let zip = try? Data(contentsOf: r.zip), let sig = try? Data(contentsOf: r.sig) else { throw Fail(why: "Verifique a internet e tente de novo.") }
+                guard let zip = try? Data(contentsOf: r.zip), let sig = try? Data(contentsOf: r.sig) else { throw Fail(why: "Não consegui baixar. O pacote do Mac desta versão pode ainda não estar publicado, ou a internet falhou.") }
                 guard let raw = Data(base64Encoded: info("CometaChave")), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
                       key.isValidSignature(sig, for: zip) else { throw Fail(why: "A assinatura do pacote não confere. Nada foi instalado.") }
                 try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
