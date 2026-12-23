@@ -144,7 +144,8 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
         let w = bounds.width
         Look.write(hub.phone?.name ?? "", 14, Look.text, .medium, in: NSRect(x: 34, y: 5, width: w - 68, height: 20))
         let p = NSBezierPath(roundedRect: NSRect(x: (w - min(w, 300)) / 2 + 0.5, y: bounds.height - 35.5, width: min(w, 300) - 1, height: 35), xRadius: 17.5, yRadius: 17.5)
-        Look.gold.withAlphaComponent(0.45).setStroke(); p.stroke()
+        if !hub.computer { Look.gold.withAlphaComponent(0.45).setStroke(); p.stroke() }
+        else if path.isEmpty { Look.write("Downloads", 13, Look.gold, .medium, in: NSRect(x: 0, y: bounds.height - 29, width: w, height: 18)) }
         if files && !path.isEmpty { Look.write((path as NSString).lastPathComponent, 13, Look.gold, .medium, in: NSRect(x: 84, y: 37, width: w - 168, height: 18)) }
         if items.isEmpty { Look.write(note, 13, Look.soft, .regular, in: NSRect(x: 14, y: bounds.midY - 30, width: w - 28, height: 90)) }
         let y = bounds.height - 62
@@ -163,12 +164,19 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     // MARK: Conteúdo
 
     func show(files f: Bool) {
+        let f = f || hub.computer
+        photosTab.isHidden = hub.computer; filesTab.isHidden = hub.computer
         files = f; photosTab.full = !f; filesTab.full = f; back.isHidden = !f || path.isEmpty
         flow.minimumLineSpacing = f ? 0 : 2; flow.minimumInteritemSpacing = f ? 0 : 2
         items = []; more = -1; turn += 1; busy = false; waiting = []
         grid.reloadData(); needsLayout = true; scroll.contentView.scroll(to: .zero)
         load(0)
     }
+    /// Outro aparelho: volta para a primeira pasta.
+    func reset() { path = "" }
+    private static let gone = "Desconectado.\nOs três pontinhos têm as opções."
+    /// Sem conexão a lista fica vazia, com o aviso, até reconectar ou fechar.
+    func off() { if !items.isEmpty || note != Self.gone { clear(); back.isHidden = true; note = Self.gone } }
     func enter(_ p: String) { path = p; show(files: true) }
     func clear() { turn += 1; items = []; more = -1; path = ""; waiting = []; cache.removeAllObjects(); grid.reloadData() }
 

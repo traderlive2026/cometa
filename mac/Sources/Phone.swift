@@ -25,19 +25,24 @@ final class PhoneView: NSView {
     /// Grande: mostra a Galeria e os Arquivos. Pequeno: o celular de sempre.
     var big = false { didSet {
         guard big != oldValue else { return }
-        browser.isHidden = !big; shrink.isHidden = !big
-        if big { browser.show(files: browser.files) } else { browser.clear() }
+        browser.isHidden = !big
+        if big { browser.show(files: browser.files || hub.computer) } else { browser.clear() }
         needsLayout = true; needsDisplay = true
     } }
-    private lazy var shrink = Tap("–") { [weak self] in (self?.window as? PhonePanel)?.toggle() }
+    /// Os três pontinhos discretos que abrem as opções.
+    private lazy var dots = Tap("•••", bare: true) { [weak self] in
+        guard let self, let m = self.menu(for: NSEvent()) else { return }
+        m.popUp(positioning: nil, at: NSPoint(x: self.dots.frame.minX, y: self.dots.frame.maxY), in: self)
+    }
     private var hot = false { didSet { if hot != oldValue { needsDisplay = true } } }
-    var tv: Bool { hub.phoneKind == "tv" }
+    /// TV e computador: deitados.
+    var tv: Bool { hub.phoneKind == "tv" || hub.computer }
     /// A TV deixa um espaço embaixo para os pés.
     private var body: NSRect { var r = bounds.insetBy(dx: 14, dy: 14); if tv { r.size.height -= 10 }; return r }
 
     init(_ h: Hub, _ r: NSRect) {
         hub = h; browser = Browser(h); super.init(frame: r)
-        addSubview(browser); addSubview(shrink); browser.isHidden = true; shrink.isHidden = true
+        addSubview(browser); addSubview(dots); browser.isHidden = true
         registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true); setAccessibilityRole(.group)
     }
@@ -49,7 +54,7 @@ final class PhoneView: NSView {
         super.layout()
         browser.frame = bounds.insetBy(dx: 28, dy: 24)
         if tv { browser.frame.size.height -= 10 }
-        shrink.frame = NSRect(x: bounds.width - 58, y: 27, width: 26, height: 22)
+        dots.frame = NSRect(x: bounds.width - 58, y: 24, width: 30, height: 22)
     }
 
     override func draw(_ dirty: NSRect) {
@@ -60,7 +65,11 @@ final class PhoneView: NSView {
             let inner = NSBezierPath(roundedRect: body.insetBy(dx: 7, dy: 7), xRadius: 3, yRadius: 3)
             inner.lineWidth = 1; Look.gold.withAlphaComponent(0.25).setStroke(); inner.stroke()
             Look.gold.setFill()
-            for x in [body.minX + 40, body.maxX - 44] { NSRect(x: x, y: body.maxY, width: 4, height: 14).fill() }
+            // Monitor: um pé no meio. TV: dois.
+            if hub.computer {
+                NSRect(x: body.midX - 3, y: body.maxY, width: 6, height: 11).fill()
+                NSRect(x: body.midX - 30, y: body.maxY + 11, width: 60, height: 4).fill()
+            } else { for x in [body.minX + 40, body.maxX - 44] { NSRect(x: x, y: body.maxY, width: 4, height: 14).fill() } }
         }
         NSGraphicsContext.saveGraphicsState()
         let sh = NSShadow(); sh.shadowBlurRadius = 12; sh.shadowColor = hot ? Look.gold : NSColor.black.withAlphaComponent(0.5); sh.set()
@@ -79,7 +88,7 @@ final class PhoneView: NSView {
             let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
             p.lineWidth = w; Look.gold.withAlphaComponent(a).setStroke(); p.stroke()
         }
-        var a = hub.phone?.name ?? "", b = "Conectado", icon = ["tab": "ipad", "tv": "tv"][hub.phoneKind] ?? "iphone.gen2", tint = Look.text
+        var a = hub.phone?.name ?? "", b = hub.lost ? "Desconectado" : "Conectado", icon = ["tab": "ipad", "tv": "tv", "pc": "desktopcomputer", "mac": "laptopcomputer"][hub.phoneKind] ?? "iphone.gen2", tint = Look.text
         if case .busy(let p) = hub.state, !hot {
             ring(54, 0.25); ring(70, 0.16)
             let f = p.total > 0 ? min(1, CGFloat(p.done) / CGFloat(p.total)) : 0
@@ -117,6 +126,7 @@ final class PhoneView: NSView {
     private func grip(_ b: NSRect) {
         guard let w = window, let s = w.screen?.visibleFrame else { return }
         let left = w.frame.midX > s.midX, low = w.frame.midY > s.midY, r: CGFloat = 23
+        if !low && !left { return }   // ali ficam os três pontinhos
         let c = NSPoint(x: left ? b.minX + 28 : b.maxX - 28, y: low ? b.maxY - 28 : b.minY + 28)
         let a: CGFloat = left ? (low ? 90 : 180) : (low ? 0 : 270)
         let p = NSBezierPath(); p.appendArc(withCenter: c, radius: r, startAngle: a + 18, endAngle: a + 72)
@@ -124,7 +134,7 @@ final class PhoneView: NSView {
     }
     override func hitTest(_ p: NSPoint) -> NSView? {
         let h = super.hitTest(p)
-        return h != nil && h !== shrink && corner(convert(p, from: superview)) != nil ? self : h
+        return h != nil && h !== dots && corner(convert(p, from: superview)) != nil ? self : h
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas(); trackingAreas.forEach(removeTrackingArea)
@@ -163,14 +173,32 @@ final class PhoneView: NSView {
         let m = NSMenu()
         func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; m.addItem(i) }
         if case .busy = hub.state { add("Cancelar envio", #selector(cancel)) }
-        add(big ? "Deixar pequeno" : "Ver fotos e arquivos", #selector(grow))
-        add("Mostrar recebidos", #selector(show)); add("Desconectar", #selector(leave))
+        if hub.canReconnect { add("Reconectar", #selector(again)) }
+        add(big ? "Deixar pequeno" : hub.computer ? "Abrir a pasta Downloads" : "Ver fotos e arquivos", #selector(grow))
+        add("Mostrar recebidos", #selector(show)); add("Informações do aparelho", #selector(about))
+        m.addItem(.separator()); add("Fechar", #selector(leave))
         return m
     }
     @objc private func grow() { (window as? PhonePanel)?.toggle() }
     @objc private func cancel() { hub.cancel() }
     @objc private func show() { hub.showReceived() }
     @objc private func leave() { hub.disconnect() }
+    @objc private func again() { hub.reconnect() }
+    @objc private func about() {
+        let a = NSAlert(); a.messageText = "Informações do aparelho"; a.informativeText = hub.connectedInfo().joined(separator: "\n")
+        a.window.level = .floating
+        NSApp.activate(ignoringOtherApps: true); a.runModal()
+    }
+    private var session = 0
+    /// Conexão nova: computador já abre mostrando a pasta Downloads dele.
+    func connected() {
+        guard session != hub.session else { return }
+        session = hub.session
+        if hub.computer {
+            browser.reset()
+            if big { browser.show(files: true) } else { (window as? PhonePanel)?.toggle(focus: false) }
+        } else if big { browser.show(files: browser.files) }
+    }
 }
 
 final class PhonePanel: NSPanel {
@@ -212,9 +240,9 @@ final class PhonePanel: NSPanel {
         let s = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
         size(h, from: frame, keepRight: frame.midX > s.midX, keepTop: frame.midY > s.midY, animate: isVisible)
     }
-    func toggle() {
+    func toggle(focus: Bool = true) {
         if phone.big { fit(small.height); moved() }
-        else { let h = UserDefaults.standard.double(forKey: saved); fit(h >= line ? h : phone.tv ? 480 : 640); makeKeyAndOrderFront(nil) }
+        else { let h = UserDefaults.standard.double(forKey: saved); fit(h >= line ? h : phone.tv ? 480 : 640); if focus { makeKeyAndOrderFront(nil) } }
     }
 
     private var placing = false

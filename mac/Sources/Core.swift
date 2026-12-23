@@ -141,6 +141,14 @@ final class Sock {
         var d = Data(); d.be32(parts.reduce(0) { $0 + $1.count }); parts.forEach { d.append($0) }
         try write(d)
     }
+    var address: String {
+        var a = sockaddr_storage(); var n = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        var h = [CChar](repeating: 0, count: 1025)
+        let ok = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            getpeername(fd, $0, &n) == 0 && getnameinfo($0, n, &h, socklen_t(h.count), nil, 0, NI_NUMERICHOST) == 0 } }
+        let s = ok ? String(cString: h) : ""
+        return s.hasPrefix("::ffff:") ? String(s.dropFirst(7)) : s
+    }
     func frame(max: Int = 1024) throws -> Data {
         let n = try read(4).u32(0)
         guard n >= 1 && n <= max else { throw WireError.invalid }
@@ -261,7 +269,7 @@ enum Server {
                                     Peer(id: cid, name: who.isEmpty ? "Celular" : String(who.prefix(60)),
                                          key: Crypt.hkdf(z, t, "cometa par chave", 32))))
         }
-        guard f1[4] == 2 || f1[4] == 3, f1.count == 118 else { throw WireError.invalid }
+        guard f1[4] >= 2 && f1[4] <= 5, f1.count == 118 else { throw WireError.invalid }
         guard let p = peer(cid) else { try s.frame(Data([0])); s.close(); throw WireError.notAuthorized }
         let f2 = pk + n, t = Crypt.transcript(f1, f2)
         try s.frame(f2, Crypt.hmac(p.key, "s", t))
@@ -269,6 +277,7 @@ enum Server {
         let z = try Crypt.agree(keys, f1.cut(21, 86)) + p.key
         s.timeout(0)
         let k = Link(s, sendKey: Crypt.hkdf(z, t, "s2c", 32), recvKey: Crypt.hkdf(z, t, "c2s", 32))
+        k.computer = f1[4] == 4 ? "pc" : f1[4] == 5 ? "mac" : nil
         return f1[4] == 3 ? .delivery(k, p) : .link(k, p)
     }
 }
@@ -322,10 +331,11 @@ enum Client {
     }
 
     /// [computer]: entrega entre computadores, que não vira o "celular conectado" do outro lado.
-    static func connect(_ s: Sock, id: Data, peer: Peer, computer: Bool) throws -> Link {
+    /// [browse]: liga este Mac a outro computador, para um ver a pasta Downloads do outro.
+    static func connect(_ s: Sock, id: Data, peer: Peer, computer: Bool, browse: Bool = false) throws -> Link {
         s.timeout(10)
         let keys = P256.KeyAgreement.PrivateKey()
-        let f1 = magic + Data([computer ? 3 : 2]) + id + keys.publicKey.x963Representation + Data.random(32)
+        let f1 = magic + Data([browse ? 5 : computer ? 3 : 2]) + id + keys.publicKey.x963Representation + Data.random(32)
         try s.frame(f1)
         let r = try s.frame()
         guard r.count == 129 else { throw WireError.notAuthorized }
@@ -362,6 +372,10 @@ final class Link {
     var closed: () -> Void = {}
     /// O celular avisou que vale a pena olhar de novo.
     var poked: () -> Void = {}
+    /// Pedido do outro lado (abrir uma pasta, puxar um arquivo). Só computadores ligados entre si respondem.
+    var answer: (Int, Data) -> (Int, Data) = { _, _ in (2, Data()) }
+    /// Quem chegou: "pc" ou "mac" quando é outro computador querendo ficar ligado.
+    var computer: String?
 
     private let sock: Sock, sk: SymmetricKey, rk: SymmetricKey
     private var sn: UInt64 = 0, rn: UInt64 = 0
@@ -393,6 +407,8 @@ final class Link {
     private let askQueue = DispatchQueue(label: "cometa.pede", qos: .userInitiated)
     private func answered(_ id: Int, _ st: Int, _ d: Data) { if let f = with({ asks.removeValue(forKey: id) }) { f(st, d) } }
 
+    /// Endereço de rede do outro lado.
+    var address: String { sock.address }
     func cancelSend() { with { stopSend = true; gate.broadcast() } }
     func cancelReceive() { with { refused = true }; try? put(6, Data([2])) }
     func close() { try? put(7); shut() }
@@ -506,6 +522,13 @@ final class Link {
                     if active { active = false; finished(Outcome(sending: false, ok: saved, count: count, cancelled: true)) }
                 } else { cancelSend() }
             case 7: return false
+            case 8:
+                try need(6)
+                let head = b.cut(1, 5), op = Int(b[b.startIndex + 5]), query = b.cut(6, b.count)
+                DispatchQueue.global(qos: .userInitiated).async { [self] in
+                    let (st, data) = answer(op, query)
+                    var r = head; r.append(UInt8(st)); r.append(data); try? put(9, r)
+                }
             case 9: try need(6); answered(b.u32(1), Int(b[b.startIndex + 5]), b.cut(6, b.count))
             case 10: poked()
             default: break

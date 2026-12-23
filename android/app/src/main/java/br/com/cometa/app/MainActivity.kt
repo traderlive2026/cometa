@@ -69,6 +69,13 @@ class MainActivity : Activity() {
         rings = Rings(this)
         title = label(22f, TEXT, bold = true); sub = label(15f, GOLD).apply { letterSpacing = .16f; isAllCaps = true }
         percent = label(72f, TEXT, thin = true); core = disc(R.drawable.i_envia, dp(72), ICON, dp(16))
+        // Segurar o desenho do aparelho conectado mostra os dados dele. Ligado uma vez só: a tela se redesenha à vontade.
+        holdForInfo(core) {
+            val m = Store.macs(this).firstOrNull { it.hex == Hub.hex && Hub.phase != Phase.OFF } ?: return@holdForInfo
+            val f = found.firstOrNull { it.hex == m.hex }
+            info(m.hex, m.peer.name, m.kind, m.host, m.port, f?.system ?: "", f?.version ?: "")
+        }
+        if (tv) glow(core)
         head = label(20f, TEXT, bold = true); text = label(15f, SOFT)
         buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         devices = FrameLayout(this)
@@ -243,7 +250,8 @@ class MainActivity : Activity() {
         (core.layoutParams as FrameLayout.LayoutParams).topMargin = cy - dp(36); core.requestLayout()
         percent.measure(0, 0); (percent.layoutParams as FrameLayout.LayoutParams).topMargin = cy - percent.measuredHeight / 2; percent.requestLayout()
         devices.removeAllViews(); buttons.removeAllViews()
-        core.setOnClickListener(null); core.isClickable = false
+        // No controle remoto, o desenho do aparelho conectado também pode ser escolhido.
+        core.isFocusable = tv && state == "ligado"
         val done = state == "ligado" && Hub.note != null
         core.setImageResource(if (done && Hub.good) R.drawable.i_ok else if (state == "ligado" || state == "ligando") Net.icon(Hub.kind) else R.drawable.i_envia)
         core.setColorFilter(if (state == "ligado") GOLD else ICON)
@@ -298,12 +306,50 @@ class MainActivity : Activity() {
         (buttons.layoutParams as LinearLayout.LayoutParams).topMargin =
             if (moving) maxOf(dp(8), root.height - low - dp(28 + 64 + 54) - cy - dp(216)) else dp(20)
         buttons.requestLayout()
-        core.contentDescription = null
+        core.contentDescription = if (state == "ligado") "Informações do aparelho" else null
         if (tv) { val l = buttons.getChildAt(buttons.childCount - 1)
             for (i in 0 until buttons.childCount) (buttons.getChildAt(i) as? LinearLayout)?.let { b -> for (k in 0 until b.childCount) glow(b.getChildAt(k)) } ?: glow(buttons.getChildAt(i))
             // Com um pedido de permissão na tela, o controle já começa em "Liberar".
             val first = if (state == "ligado" && Hub.wantFiles && !done) buttons.getChildAt(0) else null
             (first ?: devices.getChildAt(0) ?: l)?.let { v -> v.post { v.requestFocus() } } }
+    }
+
+    /** Toque curto faz o de sempre; segurar por 2 segundos mostra as informações. */
+    @Suppress("ClickableViewAccessibility")
+    private fun holdForInfo(v: View, show: () -> Unit) {
+        var shown = false; var x = 0f; var y = 0f
+        val long = Runnable { shown = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); v.isPressed = false; show() }
+        fun down() { shown = false; v.removeCallbacks(long); v.postDelayed(long, 2000) }
+        fun up(click: Boolean) { v.removeCallbacks(long); if (click && !shown) v.performClick() }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x = e.rawX; y = e.rawY; v.isPressed = true; down() }
+                android.view.MotionEvent.ACTION_MOVE -> if (kotlin.math.hypot(e.rawX - x, e.rawY - y) > android.view.ViewConfiguration.get(this).scaledTouchSlop) { shown = true; up(false); v.isPressed = false }
+                android.view.MotionEvent.ACTION_UP -> { v.isPressed = false; up(true) }
+                android.view.MotionEvent.ACTION_CANCEL -> { v.isPressed = false; up(false) }
+            }
+            true
+        }
+        // No controle remoto vale o mesmo com o botão OK.
+        var held = false
+        v.setOnKeyListener { _, code, e ->
+            if (code != android.view.KeyEvent.KEYCODE_DPAD_CENTER && code != android.view.KeyEvent.KEYCODE_ENTER) return@setOnKeyListener false
+            if (e.action == android.view.KeyEvent.ACTION_DOWN) { if (e.repeatCount == 0) { held = true; down() } }
+            else if (held) { held = false; up(true) }
+            true
+        }
+    }
+
+    private fun info(hex: String, name: String, kind: String, ip: String?, port: Int, system: String, version: String) {
+        val type = when (kind) { "cel" -> "Celular"; "tab" -> "Tablet"; "tv" -> "TV"; "pc" -> "Computador Windows"; "mac" -> "Mac"; else -> "Aparelho" }
+        val lines = ArrayList<String>()
+        lines.add("Tipo: $type"); lines.add("IP: ${ip ?: "desconhecido"}"); if (port > 0) lines.add("Porta: $port")
+        if (system.isNotEmpty()) lines.add("Sistema: $system")
+        if (version.isNotEmpty()) lines.add("Cometa: $version")
+        lines.add("Autorizado: " + if (Store.macs(this).any { it.hex == hex }) "sim" else "ainda não")
+        lines.add("Código: " + hex.take(8))
+        if (Hub.hex == hex && Hub.phase != Phase.OFF) lines.add("Situação: conectado")
+        AlertDialog.Builder(this).setTitle(name).setMessage(lines.joinToString("\n")).setPositiveButton("Fechar", null).show()
     }
 
     /** Coloca os aparelhos em volta, no anel do meio. */
@@ -318,6 +364,7 @@ class MainActivity : Activity() {
                 addView(label(14f, TEXT, bold = true).apply { text = f.name; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
                     LinearLayout.LayoutParams(dp(120), WRAP_CONTENT).apply { topMargin = dp(6) })
                 contentDescription = "Conectar ao ${f.name}"; setOnClickListener { tap(f) }; if (tv) glow(this)
+                holdForInfo(this) { info(f.hex, f.name, f.kind, f.host.hostAddress, f.port, f.system, f.version) }
             }
             devices.addView(box, FrameLayout.LayoutParams(dp(120), WRAP_CONTENT).apply {
                 leftMargin = (x + r * cos(a) - dp(60)).toInt().coerceIn(0, root.width - dp(120)); topMargin = (y + r * sin(a) - size / 2).toInt()

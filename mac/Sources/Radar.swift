@@ -3,6 +3,8 @@ import AppKit
 /// Um aparelho com o Cometa que apareceu na rede.
 struct Nearby {
     var id: Data; var name: String; var kind: String; var hosts: [String]; var port: UInt16
+    /// Sistema e versão do Cometa, quando o aparelho conta; [browses]: computador que deixa ver a pasta Downloads.
+    var system = "", version = "", browses = false
     var computer: Bool { kind == "mac" || kind == "pc" }
     func dial() throws -> Sock {
         for h in hosts { if let s = try? Client.dial(h, port) { return s } }
@@ -58,7 +60,9 @@ final class Search: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
             return r == 0 ? String(cString: h) : nil
         }
         guard !hosts.isEmpty else { return }
-        found[s.name] = Nearby(id: id, name: text("nome") ?? s.name, kind: text("tipo") ?? "mac", hosts: hosts, port: port)
+        var n = Nearby(id: id, name: text("nome") ?? s.name, kind: text("tipo") ?? "mac", hosts: hosts, port: port)
+        n.system = text("so") ?? ""; n.version = text("v") ?? ""; n.browses = text("navega") == "1"
+        found[s.name] = n
         tell()
     }
 }
@@ -70,6 +74,9 @@ final class RadarView: NSView {
     var note = "" { didSet { needsDisplay = true } }
     var paused = false { didSet { needsDisplay = true } }
     var tap: (Nearby) -> Void = { _ in }
+    var details: (Nearby?) -> [String] = { _ in [] }
+    /// Cartão com as informações de um aparelho (botão direito); nulo = fechado.
+    var card: [String]? { didSet { needsDisplay = true } }
     var drop: (Nearby, [URL]) -> Void = { _, _ in }
     var wake: () -> Void = {}
     var escape: () -> Void = {}
@@ -126,7 +133,24 @@ final class RadarView: NSView {
         // Por aqui se puxa para aumentar ou diminuir.
         let grip = NSBezierPath(); grip.appendArc(withCenter: NSPoint(x: b.maxX - 30, y: b.maxY - 30), radius: 19, startAngle: 18, endAngle: 72)
         grip.lineWidth = 3; grip.lineCapStyle = .round; Look.gold.setStroke(); grip.stroke()
+
+        if let card {
+            NSColor.black.withAlphaComponent(0.65).setFill(); NSRect(origin: .zero, size: Self.base).fill(using: .sourceOver)
+            let box = NSRect(x: 270, y: 160, width: 460, height: CGFloat(46 + card.count * 30))
+            let path = NSBezierPath(roundedRect: box, xRadius: 18, yRadius: 18)
+            Look.dark.setFill(); path.fill(); path.lineWidth = 2; Look.gold.withAlphaComponent(0.7).setStroke(); path.stroke()
+            for (i, t) in card.enumerated() {
+                (t as NSString).draw(in: NSRect(x: box.minX + 24, y: box.minY + 24 + CGFloat(i * 30), width: box.width - 48, height: 24), withAttributes:
+                    [.font: NSFont.systemFont(ofSize: 17, weight: i == 0 ? .semibold : .regular), .foregroundColor: i == 0 ? Look.gold : Look.text])
+            }
+        }
     }
+    /// Botão direito: informações do aparelho (ou deste Mac).
+    func inspect(_ p: NSPoint) {
+        let q = logical(p)
+        if let d = device(p) { card = details(d) } else if hypot(q.x - 500, q.y - 330) < 62 { card = details(nil) }
+    }
+    override func rightMouseDown(with e: NSEvent) { if card != nil { card = nil } else { inspect(convert(e.locationInWindow, from: nil)) } }
 
     private func disc(_ c: NSPoint, _ r: CGFloat, _ icon: String, _ name: String, strong: Bool, lit: Bool) {
         let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -144,6 +168,8 @@ final class RadarView: NSView {
     private var pulling: (NSRect, NSPoint)?
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil), q = logical(p)
+        if card != nil { card = nil; return }
+        if e.modifierFlags.contains(.control) { inspect(p); return }
         if q.x > 945 && q.y > 570, let w = window { pulling = (w.frame, NSEvent.mouseLocation) }
         else if let d = device(p) { tap(d) }
         else if paused { wake() }
@@ -157,7 +183,7 @@ final class RadarView: NSView {
     override func mouseUp(with e: NSEvent) {
         if pulling != nil { pulling = nil; UserDefaults.standard.set(Double(bounds.width), forKey: "larguraRadar") }
     }
-    override func keyDown(with e: NSEvent) { if e.keyCode == 53 { escape() } }
+    override func keyDown(with e: NSEvent) { if e.keyCode == 53 { if card != nil { card = nil } else { escape() } } }
 
     private func urls(_ i: NSDraggingInfo) -> [URL] {
         i.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
@@ -204,6 +230,12 @@ final class Radar {
     init(_ h: Hub) {
         hub = h
         view.tap = { [weak self] d in self?.tapped(d) }
+        view.details = { [weak h] d in
+            guard let h else { return [] }
+            if let d { return h.info(d) }
+            let ips = (Host.current().addresses).filter { $0.contains(".") && !$0.hasPrefix("127.") }
+            return ["Nome: \(h.name)", "Este Mac", "IP: \(ips.prefix(3).joined(separator: ", "))"]
+        }
         view.drop = { [weak self] d, u in self?.go(d, u) }
         view.wake = { [weak self] in self?.look() }
         view.escape = { [weak self] in self?.close() }
@@ -217,7 +249,7 @@ final class Radar {
         panel.size(saved > 0 ? saved : 760, from: panel.frame)
         panel.setFrameOrigin(NSPoint(x: s.midX - panel.frame.width / 2, y: s.midY - panel.frame.height / 2))
         panel.makeKeyAndOrderFront(nil); panel.makeFirstResponder(view)
-        view.note = ""; look()
+        view.note = ""; view.card = nil; look()
         guard monitor == nil else { return }
         // Fecha no clique fora. Arrastar um arquivo de outra janela até aqui não é clique.
         var from: NSPoint?
@@ -249,17 +281,18 @@ final class Radar {
     }
 
     private func tapped(_ d: Nearby) {
-        if !d.computer { go(d, []); return }
-        // Em um computador, o clique serve para escolher o que enviar.
+        if !d.computer || d.browses { go(d, []); return }
+        // Em um computador com Cometa antigo, o clique serve para escolher o que enviar.
         let o = NSOpenPanel(); o.allowsMultipleSelection = true; o.canChooseDirectories = true; o.message = "Enviar para \(d.name)"
         o.prompt = "Enviar"
         NSApp.activate(ignoringOtherApps: true)
         if o.runModal() == .OK { go(d, o.urls) }
     }
     private func go(_ d: Nearby, _ files: [URL]) {
+        let delivery = d.computer && (!files.isEmpty || !d.browses)
         hub.reach(d, files: files, say: { [weak self] t in self?.say(t) }) { [weak self] ok in
             // Celular conectado: sai da frente para ele aparecer.
-            if ok && !d.computer { self?.close() }
+            if ok && !delivery { self?.close() }
         }
     }
     private func say(_ t: String) {

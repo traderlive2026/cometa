@@ -24,7 +24,7 @@ jobs:
           java -cp "$(ls build/install/teste/lib/*.jar | tr '\n' ':')" br.com.cometa.app.Par porta > /tmp/android.txt 2>&1 &
           PORTA=47802 /tmp/peer /tmp/d /tmp/p/a.bin > /tmp/mac2.txt 2>&1 &
           sleep 2; cd "$GITHUB_WORKSPACE"
-          (sleep 90; pkill visual) & /tmp/visual /tmp/r
+          (sleep 130; pkill visual) & /tmp/visual /tmp/r
           pkill -f Celular; pkill -f "Par porta"; pkill peer
           echo "--- android"; cat /tmp/android.txt; echo "--- outro mac"; cat /tmp/mac2.txt
           ls -l /tmp/d /tmp/par/mac

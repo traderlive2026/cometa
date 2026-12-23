@@ -32,9 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         panel.adapt(); panel.phone.needsDisplay = true; panel.phone.browser.update()
-        if hub.link != nil && !hidden { if !panel.isVisible { panel.place(); panel.orderFrontRegardless() } }
-        else if panel.isVisible { panel.orderOut(nil) }
-        if hub.link == nil { hidden = false }
+        let on = hub.link != nil || hub.lost
+        if hub.lost { panel.phone.browser.off() }
+        if on && !hidden {
+            if !panel.isVisible { panel.place(); panel.orderFrontRegardless() }
+            if hub.link != nil { panel.phone.connected() }
+        } else if panel.isVisible { panel.orderOut(nil) }
+        if !on { hidden = false }
         item.button?.appearsDisabled = hub.link == nil
     }
 
@@ -44,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard asking == nil else { p.answer(false); return }
         let a = NSAlert()
         a.messageText = "Autorizar \(p.peer.name)?"
-        a.informativeText = "Confira se o outro aparelho mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso os dois conectam e enviam sem perguntar."
+        a.informativeText = "Confira se o outro aparelho mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso os dois conectam sem perguntar. Outro computador autorizado vê a sua pasta Downloads."
         a.addButton(withTitle: "É igual, autorizar"); a.addButton(withTitle: "Não autorizar")
         a.buttons[0].keyEquivalent = ""       // ninguém autoriza sem querer apertando Enter
         a.window.level = .floating
@@ -75,9 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (menu ?? m).addItem(i)
         }
         if let p = hub.phone {
-            add("Conectado: \(p.name)", nil)
+            add("\(hub.lost ? "Desconectado" : "Conectado"): \(p.name)", nil)
             add(hidden ? "Mostrar \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) na tela" : "Esconder \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) da tela", #selector(toggle))
-            add("Desconectar", #selector(leave))
+            add("Fechar a janelinha", #selector(leave))
         } else { add("Nenhum celular conectado", nil) }
         add("Dispositivos por perto", #selector(nearby))
         add("Mostrar recebidos", #selector(received)); m.addItem(.separator())

@@ -4,7 +4,12 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 MainActor.assumeIsolated {
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
     let hub = Hub(), panel = PhonePanel(hub)
-    hub.changed = { panel.phone.needsDisplay = true; panel.phone.browser.update(); if hub.link != nil && !panel.isVisible { panel.place(); panel.orderFrontRegardless() } }
+    hub.changed = {
+        panel.adapt(); panel.phone.needsDisplay = true; panel.phone.browser.update()
+        if hub.lost { panel.phone.browser.off() }
+        if hub.link != nil || hub.lost { if !panel.isVisible { panel.place(); panel.orderFrontRegardless() }; if hub.link != nil && hub.computer { panel.phone.connected() } }
+        else if panel.isVisible { panel.orderOut(nil) }
+    }
     hub.askPair = { p in print("codigo", p.code); p.answer(true) }
     hub.start()
     func shot(_ n: String) {
@@ -58,7 +63,67 @@ MainActor.assumeIsolated {
             if let t = radar.view.devices.first(where: { $0.name == "Tablet" }) { radar.view.drop(t, [out.appendingPathComponent("puxada.jpg")]) } }
         at(16) { print("celular conectado:", hub.phone?.name ?? "nenhum", "janela aberta:", radar.isOpen); shot("9-tablet-conectado")
             radar.open(); radar.view.window?.setContentSize(NSSize(width: 560, height: 350)); }
-        at(19) { radarShot("10-pequena"); radar.close(); print("fechada, procurando:", radar.view.devices.count); hub.link?.close(); exit(0) }
+        at(19) { radarShot("10-pequena"); radar.close(); print("fechada, procurando:", radar.view.devices.count); hub.disconnect(); computers() }
     }
+    // Dois computadores: o outro mostra a pasta Downloads dele, e a janelinha só sai quando a pessoa fecha.
+    var other: Hub?
+    func check(_ t: String, _ ok: Bool) { print(ok ? "OK   " : "FALHA", t) }
+    func computers() {
+        let fm = FileManager.default, temp = fm.temporaryDirectory.appendingPathComponent("cometa-teste-\(UUID().uuidString)")
+        let shared = temp.appendingPathComponent("do-outro"), mine = temp.appendingPathComponent("meus")
+        try! fm.createDirectory(at: shared.appendingPathComponent("Fotos"), withIntermediateDirectories: true)
+        try! fm.createDirectory(at: mine, withIntermediateDirectories: true)
+        try! Data("segredo".utf8).write(to: temp.appendingPathComponent("segredo.txt"))
+        try! Data("ola".utf8).write(to: shared.appendingPathComponent("relatorio de dezembro.txt"))
+        try! Data("dentro".utf8).write(to: shared.appendingPathComponent("Fotos/dentro.txt"))
+        try! Data("x".utf8).write(to: shared.appendingPathComponent(".oculto"))
+        try! fm.createSymbolicLink(at: shared.appendingPathComponent("atalho"), withDestinationURL: temp)
+        try! fm.copyItem(at: out.appendingPathComponent("puxada.jpg"), to: shared.appendingPathComponent("praia.jpg"))
+        let o = Hub(store: Store(folder: temp.appendingPathComponent("loja"))); other = o
+        o.askPair = { p in p.answer(true) }; o.downloads = shared; hub.downloads = mine; o.start()
+        let search = Search(me: hub.store.me)
+        var near: Nearby?
+        search.changed = { l in if near == nil, let d = l.first(where: { $0.id == o.store.me }) { near = d } }
+        search.start()
+        at(5) {
+            search.stop()
+            guard let d = near else { check("achou o outro Mac", false); finish(); return }
+            check("o outro avisa que deixa ver a pasta", d.browses && d.computer)
+            radar.open(); radar.view.card = hub.info(d); radarShot("11-informacoes"); radar.close()
+            print("cartao:", hub.info(d))
+            hub.reach(d, files: [], say: { print($0) }, done: { _ in })
+        }
+        at(10) {
+            check("ligou no computador", hub.link != nil && hub.computer && o.link != nil)
+            check("janelinha grande na tela", panel.isVisible && panel.phone.big)
+            shot("12-computador")
+            hub.ask(1, ["p": "", "o": 0]) { s, d in
+                let e = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["e"] as? [[String: Any]] ?? []
+                let names = e.compactMap { $0["n"] as? String }
+                print("lista:", names)
+                check("só a pasta Downloads, sem ocultos nem atalhos", s == 0 && names == ["Fotos", "praia.jpg", "relatorio de dezembro.txt"])
+            }
+            hub.ask(1, ["p": "..", "o": 0]) { s, _ in check("não lista acima da pasta", s == 2) }
+            hub.ask(1, ["p": "atalho", "o": 0]) { s, _ in check("não segue atalho", s == 2) }
+            hub.pull("relatorio de dezembro.txt", dir: false, to: mine.appendingPathComponent("puxado.txt")) { check("puxou arquivo", $0 == nil) }
+            hub.pull("Fotos", dir: true, to: mine.appendingPathComponent("FotosDoOutro")) { check("puxou pasta", $0 == nil && fm.fileExists(atPath: mine.appendingPathComponent("FotosDoOutro/dentro.txt").path)) }
+            hub.pull("../segredo.txt", dir: false, to: mine.appendingPathComponent("s1")) { check("não sai da pasta", $0 != nil) }
+        }
+        at(13) { hub.fetch(["praia.jpg"]); hub.send([out.appendingPathComponent("puxada.jpg")], into: "Fotos"); panel.phone.browser.enter("Fotos") }
+        at(16) {
+            check("baixar vai para os meus Downloads", fm.fileExists(atPath: mine.appendingPathComponent("praia.jpg").path))
+            check("soltar na subpasta grava nela", fm.fileExists(atPath: shared.appendingPathComponent("Fotos/puxada.jpg").path))
+            shot("13-subpasta"); o.disconnect()
+        }
+        at(18) {
+            check("caiu e a janelinha fica", panel.isVisible && hub.lost && hub.link == nil)
+            check("oferece reconectar", hub.canReconnect)
+            shot("14-desconectado"); print("menu:", panel.phone.menu(for: NSEvent())?.items.map(\.title) ?? []); print("info:", hub.connectedInfo())
+            hub.reconnect()
+        }
+        at(22) { check("reconectou", hub.link != nil && !hub.lost && panel.phone.big); panel.toggle(); shot("15-computador-pequeno"); hub.disconnect() }
+        at(23) { check("fechar tira a janelinha", !panel.isVisible && hub.link == nil && !hub.lost); finish() }
+    }
+    func finish() { other?.disconnect(); print("FIM"); exit(0) }
     wait(); app.run()
 }

@@ -14,7 +14,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 
-class Found(val hex: String, val name: String, val host: InetAddress, val port: Int, val kind: String = "mac")
+class Found(val hex: String, val name: String, val host: InetAddress, val port: Int, val kind: String = "mac",
+            /** Sistema e versão do Cometa, quando o aparelho conta. */
+            val system: String = "", val version: String = "")
 
 /** Procura aparelhos na rede. Só trabalha entre [start] e [stop]. */
 @Suppress("DEPRECATION")
@@ -63,7 +65,8 @@ class Finder(c: Context, private val changed: (List<Found>) -> Unit) {
                     val id = i.attributes["id"]?.let { String(it) }
                     if (on != null && host != null && id != null && id.length == 32 && id != me) {
                         val name = i.attributes["nome"]?.let { String(it) } ?: i.serviceName
-                        found[s.serviceName] = Found(id, name, host, i.port, i.attributes["tipo"]?.let { String(it) } ?: "mac")
+                        fun text(k: String) = i.attributes[k]?.let { String(it) }
+                        found[s.serviceName] = Found(id, name, host, i.port, text("tipo") ?: "mac", text("so") ?: "", text("v") ?: "")
                         changed(found.values.toList())
                     }
                     if (on != null) next()
@@ -115,6 +118,7 @@ class Beacon(private val c: Context, private val got: (Incoming, InetAddress) ->
         val i = NsdServiceInfo().apply {
             serviceName = name; serviceType = "_cometa._tcp"; port = d.localPort
             setAttribute("id", id.hex()); setAttribute("nome", name); setAttribute("tipo", Net.myKind(c))
+            setAttribute("so", "Android " + Build.VERSION.RELEASE); setAttribute("v", BuildConfig.VERSION_NAME)
         }
         runCatching { nsd.registerService(i, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { ad = null }
     }

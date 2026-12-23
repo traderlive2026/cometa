@@ -7,8 +7,8 @@ final class Store {
     private let lock = NSLock()
     private var box: Box
 
-    init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cometa")
+    init(folder: URL? = nil) {
+        let dir = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cometa")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         url = dir.appendingPathComponent("aparelhos.json")
         if let d = try? Data(contentsOf: url), let b = try? JSONDecoder().decode(Box.self, from: d) { box = b }
@@ -31,7 +31,8 @@ enum PhoneState { case idle, busy(Progress), done(String, String, Bool) }
 
 /// Liga a rede à tela. Tudo aqui roda na thread principal.
 final class Hub {
-    let store = Store()
+    let store: Store
+    init(store: Store = Store()) { self.store = store }
     let name = Host.current().localizedName ?? "Mac"
     private var listener: Listener?
     private var service: NetService?
@@ -44,9 +45,18 @@ final class Hub {
     private var lastTick = 0.0
     private var pulls = Pulls()
     var peek: () -> Void = {}
+    /// Onde caem os arquivos e o que outro computador pode ver.
+    var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    /// A conexão caiu, mas a janelinha continua na tela até a pessoa fechar.
+    private(set) var lost = false
+    /// Muda a cada conexão nova, para a tela saber quando abrir.
+    private(set) var session = 0
+    private var outgoing = false, last: Nearby?
+    private var seen: [Data: Nearby] = [:]
+    var computer: Bool { phoneKind == "pc" || phoneKind == "mac" }
 
     /// Como chamar o aparelho conectado nas mensagens.
-    var device: String { ["tv": "TV", "tab": "tablet"][phoneKind] ?? "celular" }
+    var device: String { computer ? "computador" : ["tv": "TV", "tab": "tablet"][phoneKind] ?? "celular" }
     var toDevice: String { phoneKind == "tv" ? "na TV" : "no " + device }
     /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
     var phoneKind: String { guard let p = phone else { return "cel" }
@@ -66,7 +76,10 @@ final class Hub {
                 let ok = p.wait()
                 if let ok { store.save(ok) }
                 DispatchQueue.main.async { self.pairDone(p, ok != nil) }
-            case .link(let k, let p): DispatchQueue.main.async { self.attach(k, p) }
+            case .link(let k, let p): DispatchQueue.main.async {
+                if let c = k.computer { UserDefaults.standard.set(c, forKey: "tipo." + p.id.base64EncodedString()) }
+                self.attach(k, p, mine: false)
+            }
             case .delivery(let k, _): DispatchQueue.main.async { self.receive(k) }
             }
         }
@@ -85,18 +98,37 @@ final class Hub {
         service?.stop()
         let s = NetService(domain: "", type: "_cometa._tcp.", name: name, port: Int32(port))
         let id = store.me.map { String(format: "%02x", $0) }.joined()
-        s.setTXTRecord(NetService.data(fromTXTRecord: ["id": Data(id.utf8), "nome": Data(name.utf8.prefix(200))]))
+        s.setTXTRecord(NetService.data(fromTXTRecord: ["id": Data(id.utf8), "nome": Data(name.utf8.prefix(200)), "tipo": Data("mac".utf8),
+            "so": Data("macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)".utf8),
+            "v": Data((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "").utf8), "navega": Data("1".utf8)]))
         s.publish(); service = s
     }
 
-    private func attach(_ k: Link, _ p: Peer) {
-        if let old = link { old.closed = {}; DispatchQueue.global().async { old.close() } }
-        link = k; phone = p; received = []
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    private func attach(_ k: Link, _ p: Peer, mine: Bool) {
+        let kind = UserDefaults.standard.string(forKey: "tipo." + p.id.base64EncodedString())
+        let isComputer = kind == "pc" || kind == "mac"
+        if let old = link {
+            var refuse = false
+            // Os dois clicaram ao mesmo tempo: os dois lados ficam com a ligação de quem tem o menor código.
+            if isComputer && phone?.id == p.id && mine != outgoing {
+                let iAmLower = store.me.lexicographicallyPrecedes(p.id)
+                refuse = mine != iAmLower
+            } else if isComputer && phone?.id != p.id, case .busy = state { refuse = true }   // no meio de um envio ninguém toma o lugar
+            if refuse { DispatchQueue.global().async { k.close() }; return }
+            old.closed = {}; DispatchQueue.global().async { old.close() }
+        }
+        if !mine { last = nil }
+        link = k; phone = p; outgoing = mine; lost = false; session += 1; received = []
+        let folder = downloads
         var targets: [FileTarget] = []           // só a thread de leitura mexe
         let pulls = Pulls(); self.pulls = pulls
         k.poked = { [weak self, weak k] in DispatchQueue.main.async { if let self, self.link === k { self.peek() } } }
+        // Só outro computador vê a pasta Downloads; um celular nunca.
+        if isComputer { k.answer = { [weak k] op, body in Share.answer(folder, op, body) { k?.send($0) } } }
         k.create = { n, _, tag in
+            if let tag, isComputer, tag.hasPrefix("/") {
+                let t = try FileTarget(folder: Share.resolve(folder, tag), name: n); targets.append(t); return t
+            }
             if let tag { return try pulls.target(tag, n) }
             let t = try FileTarget(folder: folder, name: n); targets.append(t); return t
         }
@@ -113,14 +145,14 @@ final class Hub {
         }
         k.closed = { [weak self, weak k] in
             pulls.failAll()
-            DispatchQueue.main.async { if let self, self.link === k { self.link = nil; self.phone = nil; self.state = .idle } }
+            DispatchQueue.main.async { if let self, self.link === k { self.link = nil; self.lost = true; self.state = .idle } }
         }
         k.start(); state = .idle
     }
 
     /// Outro computador veio entregar arquivos: não mexe no celular conectado.
     private func receive(_ k: Link) {
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let folder = downloads
         var targets: [FileTarget] = []           // só a thread de leitura mexe
         k.create = { n, _, tag in
             guard tag == nil else { throw WireError.invalid }
@@ -138,16 +170,17 @@ final class Hub {
 
     /// Conecta (autorizando na primeira vez) e envia [files]. [say]: o que está acontecendo, para a janela.
     func reach(_ d: Nearby, files: [URL], say: @escaping (String) -> Void, done: @escaping (Bool) -> Void) {
-        let computer = d.computer
-        if !computer { UserDefaults.standard.set(d.kind, forKey: "tipo." + d.id.base64EncodedString()) }
-        if !computer, phone?.id == d.id { if !files.isEmpty { send(files) }; done(true); return }
+        // Computador que deixa ver a pasta fica ligado, como um celular. Arquivos soltos nele são só entregues.
+        let computer = d.computer && (!files.isEmpty || !d.browses), browse = d.computer && !computer
+        UserDefaults.standard.set(d.kind, forKey: "tipo." + d.id.base64EncodedString()); seen[d.id] = d
+        if !computer, link != nil, phone?.id == d.id { if !files.isEmpty { send(files) }; session += 1; changed(); done(true); return }
         guard !reaching.contains(d.id) else { return }
         reaching.insert(d.id); say("Conectando a \(d.name)…")
         let me = store.me, name = self.name, store = self.store
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             func open(_ peer: Peer) throws -> Link {
                 let s = try d.dial()
-                do { return try Client.connect(s, id: me, peer: peer, computer: computer) } catch { s.close(); throw error }
+                do { return try Client.connect(s, id: me, peer: peer, computer: computer, browse: browse) } catch { s.close(); throw error }
             }
             var peer = store.peer(d.id), link: Link?, why = "\(d.name) não respondeu"
             do {
@@ -172,7 +205,8 @@ final class Hub {
                 guard let k = link, let p = peer else { say(why); done(false); return }
                 if computer { self.deliver(k, to: d.name, files, say: say, done: done) }
                 else {
-                    if self.phone?.id == p.id { DispatchQueue.global().async { k.close() } } else { self.attach(k, p) }
+                    if self.link != nil && self.phone?.id == p.id && self.outgoing { DispatchQueue.global().async { k.close() } } else { self.attach(k, p, mine: true) }
+                    self.last = d
                     if !files.isEmpty { self.send(files) }
                     say(""); done(true)
                 }
@@ -219,9 +253,10 @@ final class Hub {
     /// Envia o que foi solto no celular ou escolhido com o clique direito. [into]: pasta aberta do celular.
     func send(_ urls: [URL], into: String? = nil) {
         guard let k = link, !urls.isEmpty else { NSSound.beep(); return }
+        let computer = self.computer
         DispatchQueue.global(qos: .userInitiated).async {
             var items = expand(urls)
-            if let into { for i in items.indices { items[i].name = tagged(into, items[i].name) } }
+            if let into { for i in items.indices { items[i].name = tagged(computer ? "/" + into : into, items[i].name) } }
             if items.isEmpty { DispatchQueue.main.async { NSSound.beep() } } else { k.send(items) }
         }
     }
@@ -259,7 +294,33 @@ final class Hub {
         guard let k = link, case .busy(let p) = state else { return }
         DispatchQueue.global().async { if p.sending { k.cancelSend() } else { k.cancelReceive() } }
     }
-    func disconnect() { if let k = link { DispatchQueue.global().async { k.close() } } }
+    /// A pessoa fechou: desliga e a janelinha some.
+    func disconnect() {
+        let k = link; link = nil; phone = nil; lost = false
+        if let k { DispatchQueue.global().async { k.close() } }
+        state = .idle
+    }
+    var canReconnect: Bool { lost && last != nil }
+    func reconnect() { if canReconnect, let d = last { reach(d, files: [], say: { _ in }, done: { _ in }) } }
+
+    /// O que dá para saber de um aparelho, em linhas "rótulo: valor".
+    func info(_ d: Nearby) -> [String] {
+        let kind = ["cel": "Celular", "tab": "Tablet", "tv": "TV", "pc": "Computador Windows", "mac": "Mac"][d.kind] ?? "Aparelho"
+        var l = ["Nome: \(d.name)", "Tipo: \(kind)", "IP: \(d.hosts.prefix(3).joined(separator: ", "))"]
+        if d.port > 0 { l.append("Porta: \(d.port)") }
+        if !d.system.isEmpty { l.append("Sistema: \(d.system)") }
+        if !d.version.isEmpty { l.append("Cometa: \(d.version)") }
+        l.append("Autorizado: \(store.peer(d.id) != nil ? "sim" : "ainda não")")
+        l.append("Código: " + d.id.prefix(4).map { String(format: "%02x", $0) }.joined())
+        return l
+    }
+    func connectedInfo() -> [String] {
+        guard let p = phone else { return [] }
+        var d = seen[p.id] ?? Nearby(id: p.id, name: p.name, kind: phoneKind, hosts: [], port: 0)
+        d.name = p.name
+        if let a = link?.address, !a.isEmpty { d.hosts = [a] }
+        return info(d) + ["Situação: \(link != nil ? "conectado" : "desconectado")"]
+    }
     func showReceived() {
         let r = received.filter { FileManager.default.fileExists(atPath: $0.path) }
         if r.isEmpty { NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]) }
