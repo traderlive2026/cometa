@@ -104,10 +104,10 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     private var items: [Entry] = [], more = -1, busy = false, turn = 0
     private var note = "" { didSet { needsDisplay = true } }
     private let grid = Grid(), scroll = NSScrollView(), flow = NSCollectionViewFlowLayout()
-    private lazy var photosTab = Tap("Galeria", bare: true) { [weak self] in self?.show(files: false) }
-    private lazy var filesTab = Tap("Arquivos", bare: true) { [weak self] in guard let self else { return }; if self.files { self.path = "" }; self.show(files: true) }
-    private lazy var back = Tap("‹ Voltar") { [weak self] in guard let self else { return }; self.enter((self.path as NSString).deletingLastPathComponent) }
-    private lazy var stop = Tap("Cancelar") { [weak self] in self?.hub.cancel() }
+    private lazy var photosTab: Tap = Tap("Galeria", bare: true) { [weak self] in self?.show(files: false) }
+    private lazy var filesTab: Tap = Tap("Arquivos", bare: true) { [weak self] in guard let self else { return }; if self.files { self.path = "" }; self.show(files: true) }
+    private lazy var back: Tap = Tap("‹ Voltar") { [weak self] in guard let self else { return }; self.enter((self.path as NSString).deletingLastPathComponent) }
+    private lazy var stop: Tap = Tap("Cancelar") { [weak self] in self?.hub.cancel() }
     private let writes: OperationQueue = { let q = OperationQueue(); q.qualityOfService = .userInitiated; return q }()
     /// Pasta onde cai o que for solto aqui; nulo = Downloads do celular.
     var dropFolder: String? { files && !path.isEmpty ? path : nil }

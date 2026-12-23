@@ -30,7 +30,7 @@ final class PhoneView: NSView {
         needsLayout = true; needsDisplay = true
     } }
     /// Os três pontinhos discretos que abrem as opções.
-    private lazy var dots = Tap("•••", bare: true) { [weak self] in
+    private lazy var dots: Tap = Tap("•••", bare: true) { [weak self] in
         guard let self, let m = self.menu(for: NSEvent()) else { return }
         m.popUp(positioning: nil, at: NSPoint(x: self.dots.frame.minX, y: self.dots.frame.maxY), in: self)
     }
