@@ -67,7 +67,7 @@ final class PhoneView: NSView {
             let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
             p.lineWidth = w; Look.gold.withAlphaComponent(a).setStroke(); p.stroke()
         }
-        var a = hub.phone?.name ?? "", b = "Conectado", icon = "iphone.gen2", tint = Look.text
+        var a = hub.phone?.name ?? "", b = "Conectado", icon = ["tab": "ipad", "tv": "tv"][hub.phoneKind] ?? "iphone.gen2", tint = Look.text
         if case .busy(let p) = hub.state, !hot {
             ring(54, 0.25); ring(70, 0.16)
             let f = p.total > 0 ? min(1, CGFloat(p.done) / CGFloat(p.total)) : 0

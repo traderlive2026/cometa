@@ -45,6 +45,9 @@ final class Hub {
     private var pulls = Pulls()
     var peek: () -> Void = {}
 
+    /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
+    var phoneKind: String { phone.flatMap { UserDefaults.standard.string(forKey: "tipo." + $0.id.base64EncodedString()) } ?? "cel" }
+
     func start() {
         guard let l = Listener(preferred: 47800) else { return }
         listener = l
@@ -130,6 +133,7 @@ final class Hub {
     /// Conecta (autorizando na primeira vez) e envia [files]. [say]: o que está acontecendo, para a janela.
     func reach(_ d: Nearby, files: [URL], say: @escaping (String) -> Void, done: @escaping (Bool) -> Void) {
         let computer = d.computer
+        if !computer { UserDefaults.standard.set(d.kind, forKey: "tipo." + d.id.base64EncodedString()) }
         if !computer, phone?.id == d.id { if !files.isEmpty { send(files) }; done(true); return }
         guard !reaching.contains(d.id) else { return }
         reaching.insert(d.id); say("Conectando a \(d.name)…")

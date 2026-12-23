@@ -136,6 +136,16 @@ namespace Cometa
             }
         }
 
+        /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
+        public string PhoneKind
+        {
+            get { return Phone == null ? "cel" : (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(Phone.Id), null) as string) ?? "cel"; }
+        }
+        static void Remember(byte[] id, string kind)
+        {
+            try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(id), kind); } catch { }
+        }
+
         void Attach(Link k, Peer p)
         {
             var old = Link;
@@ -281,6 +291,7 @@ namespace Cometa
         public void Reach(Nearby d, List<string> files, Action<string> say, Action<bool> done)
         {
             bool computer = d.Computer; var key = B.Hex(d.Id);
+            if (!computer) Remember(d.Id, d.Kind);
             if (!computer && Phone != null && B.Same(Phone.Id, d.Id)) { if (files.Count > 0) Send(files); done(true); return; }
             if (!reaching.Add(key)) return;
             say("Conectando a " + d.Name + "…");

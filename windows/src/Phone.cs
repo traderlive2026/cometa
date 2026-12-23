@@ -106,7 +106,7 @@ namespace Cometa
         }
         void Small(Graphics g, RectangleF body, PointF c)
         {
-            string a = hub.Phone != null ? hub.Phone.Name : "", b = "Conectado", icon = "cel"; var tint = Look.Text;
+            string a = hub.Phone != null ? hub.Phone.Name : "", b = "Conectado", icon = hub.PhoneKind; var tint = Look.Text;
             if (hub.State == State.Busy && !hot)
             {
                 var p = hub.Progress;
