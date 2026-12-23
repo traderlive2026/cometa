@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
-        panel.phone.needsDisplay = true; panel.phone.browser.update()
+        panel.adapt(); panel.phone.needsDisplay = true; panel.phone.browser.update()
         if hub.link != nil && !hidden { if !panel.isVisible { panel.place(); panel.orderFrontRegardless() } }
         else if panel.isVisible { panel.orderOut(nil) }
         if hub.link == nil { hidden = false }

@@ -31,6 +31,9 @@ final class PhoneView: NSView {
     } }
     private lazy var shrink = Tap("–") { [weak self] in (self?.window as? PhonePanel)?.toggle() }
     private var hot = false { didSet { if hot != oldValue { needsDisplay = true } } }
+    var tv: Bool { hub.phoneKind == "tv" }
+    /// A TV deixa um espaço embaixo para os pés.
+    private var body: NSRect { var r = bounds.insetBy(dx: 14, dy: 14); if tv { r.size.height -= 10 }; return r }
 
     init(_ h: Hub, _ r: NSRect) {
         hub = h; browser = Browser(h); super.init(frame: r)
@@ -45,23 +48,32 @@ final class PhoneView: NSView {
     override func layout() {
         super.layout()
         browser.frame = bounds.insetBy(dx: 28, dy: 24)
+        if tv { browser.frame.size.height -= 10 }
         shrink.frame = NSRect(x: bounds.width - 58, y: 27, width: 26, height: 22)
     }
 
     override func draw(_ dirty: NSRect) {
-        let body = bounds.insetBy(dx: 14, dy: 14), shape = NSBezierPath(roundedRect: body, xRadius: 28, yRadius: 28)
+        let body = self.body, round: CGFloat = tv ? 6 : 28, shape = NSBezierPath(roundedRect: body, xRadius: round, yRadius: round)
+        // TV: moldura fina por dentro e dois pés.
+        func frame() {
+            guard tv else { return }
+            let inner = NSBezierPath(roundedRect: body.insetBy(dx: 7, dy: 7), xRadius: 3, yRadius: 3)
+            inner.lineWidth = 1; Look.gold.withAlphaComponent(0.25).setStroke(); inner.stroke()
+            Look.gold.setFill()
+            for x in [body.minX + 40, body.maxX - 44] { NSRect(x: x, y: body.maxY, width: 4, height: 14).fill() }
+        }
         NSGraphicsContext.saveGraphicsState()
         let sh = NSShadow(); sh.shadowBlurRadius = 12; sh.shadowColor = hot ? Look.gold : NSColor.black.withAlphaComponent(0.5); sh.set()
         Look.dark.setFill(); shape.fill()
         NSGraphicsContext.restoreGraphicsState()
 
         NSGraphicsContext.saveGraphicsState(); shape.addClip()
-        let c = NSPoint(x: body.midX, y: body.minY + 118)
+        let c = NSPoint(x: body.midX, y: body.minY + (tv ? 74 : 118))
         Look.glow.draw(fromCenter: c, radius: 0, toCenter: c, radius: big ? 190 : 105, options: [])
         if big {
             NSGraphicsContext.restoreGraphicsState()
             shape.lineWidth = hot ? 3 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
-            grip(body); setAccessibilityLabel("Celular \(hub.phone?.name ?? "")"); return
+            frame(); grip(body); setAccessibilityLabel("Celular \(hub.phone?.name ?? "")"); return
         }
         func ring(_ r: CGFloat, _ a: CGFloat, _ w: CGFloat = 1) {
             let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -86,11 +98,11 @@ final class PhoneView: NSView {
                 i.draw(in: NSRect(x: c.x - i.size.width / 2, y: c.y - i.size.height / 2, width: i.size.width, height: i.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
         }
-        Look.write(a, 14, Look.text, .medium, in: NSRect(x: body.minX + 10, y: body.minY + 214, width: body.width - 20, height: 20))
-        Look.write(b, 12, Look.soft, .regular, in: NSRect(x: body.minX + 10, y: body.minY + 235, width: body.width - 20, height: 18))
+        Look.write(a, 14, Look.text, .medium, in: NSRect(x: body.minX + 10, y: body.minY + (tv ? 140 : 214), width: body.width - 20, height: 20))
+        Look.write(b, 12, Look.soft, .regular, in: NSRect(x: body.minX + 10, y: body.minY + (tv ? 161 : 235), width: body.width - 20, height: 18))
         NSGraphicsContext.restoreGraphicsState()
         shape.lineWidth = hot ? 2.5 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
-        grip(body); setAccessibilityLabel("Celular \(a), \(b)")
+        frame(); grip(body); setAccessibilityLabel("Celular \(a), \(b)")
     }
 
     // MARK: Puxar pelo canto
@@ -124,7 +136,7 @@ final class PhoneView: NSView {
     override func mouseDragged(with e: NSEvent) {
         guard let (c, f, m) = pulling, let w = window as? PhonePanel else { return }
         let n = NSEvent.mouseLocation, dx = (n.x - m.x) * (c.left ? -1 : 1), dy = (n.y - m.y) * (c.top ? 1 : -1)
-        w.size(max(f.height + dy, (f.width + dx) / PhonePanel.ratio), from: f, keepRight: c.left, keepTop: !c.top)
+        w.size(max(f.height + dy, (f.width + dx) / w.ratio), from: f, keepRight: c.left, keepTop: !c.top)
     }
     override func mouseUp(with e: NSEvent) { if pulling != nil { pulling = nil; (window as? PhonePanel)?.settle() } }
 
@@ -163,7 +175,15 @@ final class PhoneView: NSView {
 
 final class PhonePanel: NSPanel {
     let phone: PhoneView
-    static let small = NSSize(width: 178, height: 306), ratio: CGFloat = 178.0 / 306, line: CGFloat = 430
+    // Celular e tablet: em pé. TV: deitada.
+    var small: NSSize { phone.tv ? NSSize(width: 310, height: 238) : NSSize(width: 178, height: 306) }
+    var ratio: CGFloat { small.width / small.height }
+    var line: CGFloat { phone.tv ? 340 : 430 }
+    private var saved: String { phone.tv ? "alturaTV" : "altura" }
+    private var wasTV = false
+
+    /// Trocou o tipo de aparelho: a janela muda de formato.
+    func adapt() { if isVisible && wasTV != phone.tv { place() } }
     init(_ hub: Hub) {
         let size = NSRect(x: 0, y: 0, width: 178, height: 306)
         phone = PhoneView(hub, size)
@@ -179,29 +199,29 @@ final class PhonePanel: NSPanel {
     /// Muda o tamanho mantendo a proporção de celular e o canto oposto parado.
     func size(_ height: CGFloat, from f: NSRect, keepRight: Bool, keepTop: Bool, animate: Bool = false) {
         let s = (screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        let h = min(max(height, Self.small.height), s), w = (h * Self.ratio).rounded()
+        let h = min(max(height, small.height), s), w = (h * ratio).rounded()
         placing = true; defer { placing = false }
-        phone.big = h >= Self.line
+        phone.big = h >= line
         setFrame(NSRect(x: keepRight ? f.maxX - w : f.minX, y: keepTop ? f.maxY - h : f.minY, width: w, height: h), display: true, animate: animate)
     }
     /// Soltou no meio do caminho: volta ao pequeno. Grande: lembra o tamanho.
     func settle() {
-        if frame.height < Self.line { fit(Self.small.height); moved() } else { UserDefaults.standard.set(Double(frame.height), forKey: "altura") }
+        if frame.height < line { fit(small.height); moved() } else { UserDefaults.standard.set(Double(frame.height), forKey: saved) }
     }
     private func fit(_ h: CGFloat) {
         let s = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
         size(h, from: frame, keepRight: frame.midX > s.midX, keepTop: frame.midY > s.midY, animate: isVisible)
     }
     func toggle() {
-        if phone.big { fit(Self.small.height); moved() }
-        else { let h = UserDefaults.standard.double(forKey: "altura"); fit(h >= Self.line ? h : 640); makeKeyAndOrderFront(nil) }
+        if phone.big { fit(small.height); moved() }
+        else { let h = UserDefaults.standard.double(forKey: saved); fit(h >= line ? h : phone.tv ? 480 : 640); makeKeyAndOrderFront(nil) }
     }
 
     private var placing = false
     @objc private func moved() { phone.needsDisplay = true; if !placing && isVisible && !phone.big { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugar") } }
     func place() {
         placing = true; defer { placing = false }
-        phone.big = false; setContentSize(Self.small)
+        wasTV = phone.tv; phone.big = false; setContentSize(small)
         let s = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         var o = NSPoint(x: s.maxX - frame.width - 8, y: s.minY + 8)
         if let t = UserDefaults.standard.string(forKey: "lugar") {

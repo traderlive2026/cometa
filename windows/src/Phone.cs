@@ -9,7 +9,14 @@ namespace Cometa
     /// O celular no canto da tela: solte arquivos em cima dele e eles vão direto.
     class PhoneForm : Floating
     {
-        const float SmallW = 178, SmallH = 306, Ratio = SmallW / SmallH, Line = 430;
+        // Celular e tablet: em pé. TV: deitada.
+        bool Tv { get { return hub.PhoneKind == "tv"; } }
+        float SmallW { get { return Tv ? 310 : 178; } }
+        float SmallH { get { return Tv ? 238 : 306; } }
+        float Ratio { get { return SmallW / SmallH; } }
+        float Line { get { return Tv ? 340 : 430; } }
+        string Saved { get { return Tv ? "alturaTV" : "altura"; } }
+        bool wasTv;
         readonly Hub hub;
         public readonly Browser Browser;
         public bool Big;
@@ -30,7 +37,7 @@ namespace Cometa
 
         public void Place()
         {
-            SetBig(false); Size = Scale(SmallW, SmallH);
+            wasTv = Tv; SetBig(false); Size = Scale(SmallW, SmallH);
             var s = Screen.PrimaryScreen.WorkingArea;
             var at = new Point(s.Right - Width - 8, s.Bottom - Height - 8);
             var saved = Settings.Get("lugar").Split(',');
@@ -68,24 +75,24 @@ namespace Cometa
         public void Toggle()
         {
             if (Big) Fit(SmallH * K);
-            else { float h; if (!float.TryParse(Settings.Get("altura"), out h) || h < Line * K) h = 640 * K; Fit(h); Activate(); }
+            else { float h; if (!float.TryParse(Settings.Get(Saved), out h) || h < Line * K) h = (Tv ? 480 : 640) * K; Fit(h); Activate(); }
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (Browser != null) Browser.Bounds = new Rectangle((int)(28 * K), (int)(24 * K), Width - (int)(56 * K), Height - (int)(48 * K));
+            if (Browser != null) Browser.Bounds = new Rectangle((int)(28 * K), (int)(24 * K), Width - (int)(56 * K), Height - (int)((Tv ? 58 : 48) * K));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Look.Smooth(g); g.ScaleTransform(K, K);
             float w = Width / K, h = Height / K;
-            var body = new RectangleF(14, 14, w - 28, h - 28);
-            var c = new PointF(w / 2, body.Y + 118);
+            var body = new RectangleF(14, 14, w - 28, h - (Tv ? 38 : 28));
+            var c = new PointF(w / 2, body.Y + (Tv ? 74 : 118));
             // A moldura da janela e, dentro dela, o corpo do celular.
             float glow = Big ? 190 : 105;
-            using (var shape = Look.Round(body, 28))
+            using (var shape = Look.Round(body, Tv ? 6 : 28))
             {
                 var state = g.Save(); g.SetClip(shape, CombineMode.Intersect);
                 using (var circle = new GraphicsPath())
@@ -101,6 +108,16 @@ namespace Cometa
                 if (!Big) Small(g, body, c);
                 g.Restore(state);
                 Look.Stroke(g, shape, Look.A(hot ? 1 : 0.6), hot ? 2.5f : 1.2f);
+            }
+            if (Tv)
+            {
+                // Moldura fina por dentro e dois pés.
+                using (var inner = Look.Round(RectangleF.Inflate(body, -7, -7), 3)) Look.Stroke(g, inner, Look.A(0.25), 1);
+                using (var gold = new SolidBrush(Look.Gold))
+                {
+                    g.FillRectangle(gold, body.X + 40, body.Bottom, 4, 14);
+                    g.FillRectangle(gold, body.Right - 44, body.Bottom, 4, 14);
+                }
             }
             Grip(g, body);
         }
@@ -128,8 +145,8 @@ namespace Cometa
                 Look.Ring(g, c, 21, Look.A(0.55), 1);
                 Look.Device(g, icon, c, 22, tint);
             }
-            Look.Write(g, a, 14, Look.Text, true, new RectangleF(body.X + 8, body.Y + 214, body.Width - 16, 20));
-            Look.Write(g, b, 12, Look.Soft, false, new RectangleF(body.X + 8, body.Y + 235, body.Width - 16, 18));
+            Look.Write(g, a, 14, Look.Text, true, new RectangleF(body.X + 8, body.Y + (Tv ? 140 : 214), body.Width - 16, 20));
+            Look.Write(g, b, 12, Look.Soft, false, new RectangleF(body.X + 8, body.Y + (Tv ? 161 : 235), body.Width - 16, 18));
         }
         /// Um arco dourado no canto virado para o centro da tela mostra por onde puxar.
         void Grip(Graphics g, RectangleF body)
@@ -174,7 +191,7 @@ namespace Cometa
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (pulling != null) { if (Height < Line * K) Fit(SmallH * K); else Settings.Set("altura", ((float)Height).ToString()); }
+            if (pulling != null) { if (Height < Line * K) Fit(SmallH * K); else Settings.Set(Saved, ((float)Height).ToString()); }
             else if (moving != null && !Big) Settings.Set("lugar", Left + "," + Top);
             pulling = null; moving = null; Invalidate();
         }
@@ -203,6 +220,6 @@ namespace Cometa
         protected override void OnDragOver(DragEventArgs e) { Over(e); }
         protected override void OnDragLeave(EventArgs e) { Hot(false); }
         protected override void OnDragDrop(DragEventArgs e) { Drop(e); }
-        public void Refresh2() { Invalidate(); Browser.Invalidate(); }
+        public void Refresh2() { if (Visible && wasTv != Tv) Place(); Invalidate(); Browser.Invalidate(); }
     }
 }
