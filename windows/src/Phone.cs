@@ -9,14 +9,14 @@ namespace Cometa
     /// O celular no canto da tela: solte arquivos em cima dele e eles vão direto.
     class PhoneForm : Floating
     {
-        // Celular e tablet: em pé. TV: deitada.
-        bool Tv { get { return hub.PhoneKind == "tv"; } }
+        // Celular e tablet: em pé. TV e computador: deitados.
+        bool Tv { get { return hub.PhoneKind == "tv" || hub.Computer; } }
         float SmallW { get { return Tv ? 310 : 178; } }
         float SmallH { get { return Tv ? 238 : 306; } }
         float Ratio { get { return SmallW / SmallH; } }
         float Line { get { return Tv ? 340 : 430; } }
         string Saved { get { return Tv ? "alturaTV" : "altura"; } }
-        bool wasTv;
+        bool wasTv; int session;
         readonly Hub hub;
         public readonly Browser Browser;
         public bool Big;
@@ -54,7 +54,7 @@ namespace Cometa
         {
             if (big == Big) return;
             Big = big; Browser.Visible = big;
-            if (big) Browser.Show(Browser.Files); else Browser.Clear();
+            if (big) Browser.Show(Browser.Files || hub.Computer); else Browser.Clear();
             Invalidate();
         }
         /// Muda o tamanho mantendo a proporção de celular e o canto oposto parado.
@@ -72,10 +72,11 @@ namespace Cometa
             var b = Bounds;
             Location = new Point(Math.Max(s.Left, Math.Min(b.X, s.Right - b.Width)), Math.Max(s.Top, Math.Min(b.Y, s.Bottom - b.Height)));
         }
-        public void Toggle()
+        public void Toggle() { Toggle(true); }
+        void Toggle(bool focus)
         {
             if (Big) Fit(SmallH * K);
-            else { float h; if (!float.TryParse(Settings.Get(Saved), out h) || h < Line * K) h = (Tv ? 480 : 640) * K; Fit(h); Activate(); }
+            else { float h; if (!float.TryParse(Settings.Get(Saved), out h) || h < Line * K) h = (Tv ? 480 : 640) * K; Fit(h); if (focus) Activate(); }
         }
 
         protected override void OnLayout(LayoutEventArgs e)
@@ -115,15 +116,27 @@ namespace Cometa
                 using (var inner = Look.Round(RectangleF.Inflate(body, -7, -7), 3)) Look.Stroke(g, inner, Look.A(0.25), 1);
                 using (var gold = new SolidBrush(Look.Gold))
                 {
-                    g.FillRectangle(gold, body.X + 40, body.Bottom, 4, 14);
-                    g.FillRectangle(gold, body.Right - 44, body.Bottom, 4, 14);
+                    if (hub.Computer)
+                    {
+                        // Monitor: um pé no meio.
+                        g.FillRectangle(gold, body.X + body.Width / 2 - 3, body.Bottom, 6, 11);
+                        g.FillRectangle(gold, body.X + body.Width / 2 - 30, body.Bottom + 11, 60, 4);
+                    }
+                    else
+                    {
+                        g.FillRectangle(gold, body.X + 40, body.Bottom, 4, 14);
+                        g.FillRectangle(gold, body.Right - 44, body.Bottom, 4, 14);
+                    }
                 }
             }
             Grip(g, body);
+            if (!Big) Look.Dots(g, DotsAt);
         }
+        PointF DotsAt { get { return new PointF(Width / K - 34, 30); } }
+        bool OnDots(Point p) { return !Big && Math.Abs(p.X / K - DotsAt.X) < 17 && Math.Abs(p.Y / K - DotsAt.Y) < 14; }
         void Small(Graphics g, RectangleF body, PointF c)
         {
-            string a = hub.Phone != null ? hub.Phone.Name : "", b = "Conectado", icon = hub.PhoneKind; var tint = Look.Text;
+            string a = hub.Phone != null ? hub.Phone.Name : "", b = hub.Lost ? "Desconectado" : "Conectado", icon = hub.PhoneKind; var tint = Look.Text;
             if (hub.State == State.Busy && !hot)
             {
                 var p = hub.Progress;
@@ -153,6 +166,7 @@ namespace Cometa
         {
             var s = Screen.FromControl(this).WorkingArea;
             bool left = Left + Width / 2 > s.Left + s.Width / 2, top = Top + Height / 2 > s.Top + s.Height / 2;
+            if (top && !left) return;   // ali ficam os três pontinhos
             var c = new PointF(left ? body.X + 28 : body.Right - 28, top ? body.Y + 28 : body.Bottom - 28);
             float start = left ? (top ? 180 : 90) : (top ? 270 : 0);
             using (var p = new Pen(Look.Gold, 3) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -172,7 +186,7 @@ namespace Cometa
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Right) { ShowMenu(e.Location); return; }
+            if (e.Button == MouseButtons.Right || OnDots(e.Location)) { ShowMenu(e.Location); return; }
             pulling = Corner(e.Location);
             if (pulling == null) moving = new Point(e.X, e.Y);
         }
@@ -186,7 +200,7 @@ namespace Cometa
                 Stretch(Math.Max(pulling.From.Height + dy, (pulling.From.Width + dx) / Ratio), pulling.From, pulling.Left, !pulling.Top);
             }
             else if (moving != null && e.Button == MouseButtons.Left) Location = new Point(MousePosition.X - moving.Value.X, MousePosition.Y - moving.Value.Y);
-            else Cursor = Corner(e.Location) != null ? Cursors.SizeAll : Cursors.Default;
+            else Cursor = OnDots(e.Location) ? Cursors.Hand : Corner(e.Location) != null ? Cursors.SizeAll : Cursors.Default;
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {
@@ -196,13 +210,17 @@ namespace Cometa
             pulling = null; moving = null; Invalidate();
         }
         protected override void OnMouseDoubleClick(MouseEventArgs e) { base.OnMouseDoubleClick(e); if (!Big && e.Button == MouseButtons.Left) hub.ShowReceived(); }
-        void ShowMenu(Point at)
+        public ContextMenuStrip Menu_ { get { return menu; } }
+        public void ShowMenu(Point at)
         {
             menu.Items.Clear();
             if (hub.State == State.Busy) menu.Items.Add("Cancelar envio", null, (s, e) => hub.Cancel());
-            menu.Items.Add(Big ? "Deixar pequeno" : "Ver fotos e arquivos", null, (s, e) => Toggle());
+            if (hub.CanReconnect) menu.Items.Add("Reconectar", null, (s, e) => hub.Reconnect(t => { }));
+            menu.Items.Add(Big ? "Deixar pequeno" : hub.Computer ? "Abrir a pasta Downloads" : "Ver fotos e arquivos", null, (s, e) => Toggle());
             menu.Items.Add("Mostrar recebidos", null, (s, e) => hub.ShowReceived());
-            menu.Items.Add("Desconectar", null, (s, e) => hub.Disconnect());
+            menu.Items.Add("Informações do aparelho", null, (s, e) => MessageBox.Show(this, string.Join("\n", hub.ConnectedInfo().ToArray()), "Informações do aparelho"));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Fechar", null, (s, e) => hub.Disconnect());
             menu.Show(this, at);
         }
 
@@ -220,6 +238,19 @@ namespace Cometa
         protected override void OnDragOver(DragEventArgs e) { Over(e); }
         protected override void OnDragLeave(EventArgs e) { Hot(false); }
         protected override void OnDragDrop(DragEventArgs e) { Drop(e); }
-        public void Refresh2() { if (Visible && wasTv != Tv) Place(); Invalidate(); Browser.Invalidate(); }
+        public void Refresh2()
+        {
+            if (Visible && wasTv != Tv) Place();
+            if (hub.Lost) Browser.Off();
+            Invalidate(); Browser.Invalidate();
+        }
+        /// Conexão nova: computador já abre mostrando a pasta Downloads dele.
+        public void Connected()
+        {
+            if (session == hub.Session) return;
+            session = hub.Session;
+            if (hub.Computer) { Browser.Files = true; Browser.Folder = ""; if (!Big) Toggle(false); else Browser.Show(true); }
+            else if (Big) Browser.Show(Browser.Files);
+        }
     }
 }

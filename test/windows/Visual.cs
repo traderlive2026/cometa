@@ -37,6 +37,8 @@ namespace Cometa
             t.Start();
         }
 
+        static void Check(string what, bool ok) { Say((ok ? "OK    " : "FALHA ") + what); }
+
         [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref STGMEDIUM m);
 
         static void Drag(Hub hub)
@@ -119,10 +121,124 @@ namespace Cometa
                 radar.Open(); radar.Size = new Size((int)(560 * radar.K), (int)(350 * radar.K));
             });
             After(4000, () => { Shot(radar, "10-pequena"); radar.Shut(); });
+
+            // Dois computadores: o outro mostra a pasta Downloads dele, e a janelinha só sai quando a pessoa fecha.
+            var shared = Path.Combine(temp, "downloads-do-outro");
+            var mine = Path.Combine(temp, "meus-downloads");
+            Nearby pc2 = null;
+            After(500, () =>
+            {
+                Directory.CreateDirectory(Path.Combine(shared, "Fotos")); Directory.CreateDirectory(mine);
+                Directory.CreateDirectory(Path.Combine(temp, "fora"));
+                File.WriteAllText(Path.Combine(temp, "segredo.txt"), "segredo");
+                File.WriteAllText(Path.Combine(shared, "relatorio de dezembro.txt"), "ola");
+                File.WriteAllBytes(Path.Combine(shared, "grande.bin"), new byte[20000000]);
+                File.WriteAllText(Path.Combine(shared, ".oculto"), "x");
+                using (var b = new Bitmap(900, 600)) { using (var g = Graphics.FromImage(b)) g.Clear(Color.SteelBlue); b.Save(Path.Combine(shared, "praia.jpg"), ImageFormat.Jpeg); }
+                File.WriteAllText(Path.Combine(shared, "Fotos", "dentro.txt"), "dentro");
+                other.Downloads = shared; hub.Downloads = mine;
+                hub.Disconnect(); radar.Open();
+            });
+            After(7000, () =>
+            {
+                pc2 = radar.Devices.FirstOrDefault(d => d.Port == 47802);
+                if (pc2 == null) { Say("FALHA nao achou o outro computador"); return; }
+                Check("o outro computador avisa que deixa ver a pasta", pc2.Browses && pc2.Computer);
+                radar.Details(new Point((int)(230 * radar.K), 0));
+                var i = radar.Devices.IndexOf(pc2);
+                var spots = new[] { new Point(230, 215), new Point(770, 215), new Point(185, 405), new Point(815, 405), new Point(500, 485) };
+                var z = radar.Width / 1000f; radar.Card = null;
+                radar.Details(new Point((int)(spots[i].X * z), (int)(spots[i].Y * z)));
+                Check("botao direito mostra IP", radar.Card != null && radar.Card.Any(l => l.StartsWith("IP: ") && l.Length > 6));
+                Say("cartao: " + (radar.Card == null ? "" : string.Join(" | ", radar.Card.ToArray())));
+                Shot(radar, "11-informacoes");
+                radar.Card = null;
+                radar.Go(pc2, new List<string>());
+            });
+            After(5000, () =>
+            {
+                Check("ligou no computador", hub.Link != null && hub.Computer && other.Link != null);
+                Check("janelinha grande na tela", phone.Visible && phone.Big);
+                var names = phone.Browser.Items.Select(x => x.n).ToList();
+                Say("lista: " + string.Join(", ", names.ToArray()));
+                Check("mostra a pasta Downloads do outro, sem ocultos", names.SequenceEqual(new[] { "Fotos", "grande.bin", "praia.jpg", "relatorio de dezembro.txt" }));
+                Shot(phone, "12-computador");
+                hub.Pull("relatorio de dezembro.txt", false, Path.Combine(output, "relatorio.txt"), ok => Check("puxou um arquivo do outro computador", ok));
+                hub.Pull("grande.bin", false, Path.Combine(output, "grande.bin"), ok => Check("puxou 20 MB", ok && new FileInfo(Path.Combine(output, "grande.bin")).Length == 20000000));
+                hub.Pull("Fotos", true, Path.Combine(output, "FotosDoOutro"), ok => Check("puxou uma pasta", ok && File.Exists(Path.Combine(output, "FotosDoOutro", "dentro.txt"))));
+                hub.Pull("../segredo.txt", false, Path.Combine(output, "s1"), ok => Check("nao sai da pasta (..)", !ok));
+                hub.Pull("Fotos/../../segredo.txt", false, Path.Combine(output, "s2"), ok => Check("nao sai da pasta (../..)", !ok));
+                hub.Pull("..\\segredo.txt", false, Path.Combine(output, "s3"), ok => Check("nao sai da pasta (barra invertida)", !ok));
+                hub.Pull(Path.Combine(temp, "segredo.txt"), false, Path.Combine(output, "s4"), ok => Check("nao aceita caminho completo", !ok));
+                hub.Ask(1, new Dictionary<string, object> { { "p", ".." }, { "o", 0 } }, (st, d) => Check("nao lista acima da pasta", st == 2));
+            });
+            After(5000, () =>
+            {
+                Shot(phone, "13-miniatura");
+                hub.Fetch(new[] { "praia.jpg" });
+                phone.Browser.Open("Fotos");
+            });
+            After(3000, () =>
+            {
+                Check("abriu a subpasta", phone.Browser.Items.Count == 1 && phone.Browser.Items[0].n == "dentro.txt");
+                Check("baixar vai para os meus Downloads", File.Exists(Path.Combine(mine, "praia.jpg")));
+                hub.Send(new[] { Path.Combine(output, "puxada.jpg") }, phone.Browser.DropFolder);
+            });
+            After(3000, () =>
+            {
+                Check("soltar na subpasta grava nela", File.Exists(Path.Combine(shared, "Fotos", "puxada.jpg")));
+                hub.Send(new[] { Path.Combine(output, "relatorio.txt") }, null);
+            });
+            After(3000, () =>
+            {
+                Check("soltar na janela grava em Downloads do outro", File.Exists(Path.Combine(shared, "relatorio.txt")));
+                Check("o outro lado nao ve meu disco inteiro", other.Computer);
+                other.Disconnect();
+            });
+            After(3000, () =>
+            {
+                Check("caiu a conexao e a janelinha fica", phone.Visible && hub.Lost && hub.Link == null);
+                Check("oferece reconectar", hub.CanReconnect);
+                Shot(phone, "14-desconectado");
+                phone.ShowMenu(new Point(10, 10));
+                Say("menu: " + string.Join(", ", phone.Menu_.Items.OfType<ToolStripMenuItem>().Select(x => x.Text).ToArray()));
+                phone.Menu_.Close();
+                Say("info: " + string.Join(" | ", hub.ConnectedInfo().ToArray()));
+                hub.Reconnect(t => Say(t));
+            });
+            After(5000, () =>
+            {
+                Check("reconectou", hub.Link != null && !hub.Lost && phone.Big && phone.Browser.Items.Count > 0);
+                phone.Toggle();
+            });
+            After(1500, () => { Shot(phone, "15-computador-pequeno"); hub.Disconnect(); });
+            After(1500, () =>
+            {
+                Check("fechar tira a janelinha", !phone.Visible && hub.Link == null && !hub.Lost);
+                Check("o outro continua com a janela dele, desconectado", other.Lost);
+            });
+            // Os dois clicam ao mesmo tempo: tem que sobrar uma ligação funcionando.
+            for (int round = 1; round <= 5; round++)
+            {
+                int n = round;
+                After(500, () => { hub.Disconnect(); other.Disconnect(); });
+                After(1500, () =>
+                {
+                    var me = new Nearby { Id = hub.Store.Me, Name = hub.Name, Kind = "pc", Hosts = new List<string> { "127.0.0.1" }, Port = hub.Listener.Port, Browses = true };
+                    hub.Reach(pc2, new List<string>(), t => { }, ok => { });
+                    other.Reach(me, new List<string>(), t => { }, ok => { });
+                });
+                After(3000, () =>
+                {
+                    Check("clique ao mesmo tempo " + n, hub.Link != null && other.Link != null);
+                    hub.Ask(1, new Dictionary<string, object> { { "p", "" }, { "o", 0 } }, (st, d) => Check("lista depois do clique duplo " + n, st == 0));
+                });
+            }
+            After(1500, () => { hub.Disconnect(); other.Disconnect(); });
             After(200, () => Updater.Check((v, reached) => Say("atualizacao: consultou " + reached + " nova " + (v ?? "nenhuma"))));
             After(8000, () => { if (hub.Link != null) hub.Link.Close(); Say("FIM"); Application.Exit(); });
             wait.Start();
-            var limit = new Timer { Interval = 100000 }; limit.Tick += (o, e) => { Say("FALHA tempo esgotado"); Application.Exit(); }; limit.Start();
+            var limit = new Timer { Interval = 220000 }; limit.Tick += (o, e) => { Say("FALHA tempo esgotado"); Application.Exit(); }; limit.Start();
             Application.Run();
         }
     }

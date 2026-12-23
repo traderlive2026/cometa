@@ -14,6 +14,8 @@ namespace Cometa
     class Nearby
     {
         public byte[] Id; public string Name, Kind; public List<string> Hosts; public int Port;
+        /// Sistema e versão do Cometa, quando o aparelho conta; [Browses]: computador que deixa ver a pasta Downloads.
+        public string System = "", Version = ""; public bool Browses;
         public bool Computer { get { return Kind == "mac" || Kind == "pc"; } }
         public Sock Dial()
         {
@@ -62,6 +64,8 @@ namespace Cometa
             }
             return l;
         }
+
+        public static List<string> Addresses() { return Mine().Select(a => a.ToString()).Take(3).ToList(); }
 
         public void Start()
         {
@@ -152,13 +156,20 @@ namespace Cometa
             p.Record(instance, Service, 33, true, ttl, d => { d.Write(new byte[4], 0, 4); d.WriteByte((byte)(tcp >> 8)); d.WriteByte((byte)tcp); Packet.Target(d, host, null); });
             p.Record(instance, Service, 16, true, ttl, d =>
             {
-                foreach (var t in new[] { "id=" + B.Hex(id), "nome=" + name, "tipo=" + kind })
+                foreach (var t in new[] { "id=" + B.Hex(id), "nome=" + name, "tipo=" + kind, "so=" + OsName(), "v=" + Build.Version, "navega=1" })
                 {
                     var b = B.Utf(t, 255); d.WriteByte((byte)b.Length); d.Write(b, 0, b.Length);
                 }
             });
             p.Record(null, host, 1, true, ttl, d => { var a = address.GetAddressBytes(); d.Write(a, 0, 4); });
             return p;
+        }
+
+        static string OsName()
+        {
+            int build;
+            var b = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", null) as string;
+            return int.TryParse(b, out build) ? "Windows " + (build >= 22000 ? "11" : "10") : "Windows";
         }
 
         readonly object sending = new object();
@@ -317,7 +328,9 @@ namespace Cometa
                     if (addresses.TryGetValue(s.Host, out l)) hosts.AddRange(l);
                     // O endereço de quem mandou o pacote é o que certamente alcança.
                     hosts.Remove(s.From); hosts.Insert(0, s.From);
-                    found[B.Hex(other)] = new Nearby { Id = other, Name = nome ?? "Aparelho", Kind = tipo ?? "mac", Port = s.Port, Hosts = hosts };
+                    string so, v, navega;
+                    s.Txt.TryGetValue("so", out so); s.Txt.TryGetValue("v", out v); s.Txt.TryGetValue("navega", out navega);
+                    found[B.Hex(other)] = new Nearby { Id = other, Name = nome ?? "Aparelho", Kind = tipo ?? "mac", Port = s.Port, Hosts = hosts, System = so ?? "", Version = v ?? "", Browses = navega == "1" };
                 }
             }
             var list = found.Values.OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(n => B.Hex(n.Id)).ToList();

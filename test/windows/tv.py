@@ -13,4 +13,4 @@ class L:
             seen.add(n); print("outro mDNS viu:", n.split(".")[0], i.port, i.properties.get(b"tipo"), flush=True)
     update_service = remove_service = lambda *a: None
 ServiceBrowser(z, "_cometa._tcp.local.", L())
-time.sleep(110)
+time.sleep(230)

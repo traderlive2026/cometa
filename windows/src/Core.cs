@@ -151,7 +151,7 @@ namespace Cometa
     }
 
     /// Pairing: autorizar. Link: aparelho que fica conectado. Delivery: outro computador que só entrega arquivos.
-    class Incoming { public Pairing Pairing; public Link Link; public Peer Peer; public bool Delivery; }
+    class Incoming { public Pairing Pairing; public Link Link; public Peer Peer; public bool Delivery; public string Computer; }
 
     static class Wire
     {
@@ -182,7 +182,7 @@ namespace Cometa
                     var who = new Peer { Id = cid, Name = Who(f1, 53, "Celular"), Key = Crypt.Hkdf(zp, tp, "cometa par chave", 32) };
                     return new Incoming { Pairing = new Pairing(s, tp, Code(zp, tp), who, true) };
                 }
-                if ((f1[4] != 2 && f1[4] != 3) || f1.Length != 118) throw new IOException("inválido");
+                if (f1[4] < 2 || f1[4] > 5 || f1.Length != 118) throw new IOException("inválido");
                 var peer = known(cid);
                 if (peer == null) { s.Frame(new byte[] { 0 }); throw new NotAuthorized(); }
                 var f2 = B.Join(keys.Public, n); var t = Crypt.Transcript(f1, f2);
@@ -191,7 +191,7 @@ namespace Cometa
                 var z = B.Join(keys.With(B.Cut(f1, 21, 86)), peer.Key);
                 s.Timeout(0);
                 var link = new Link(s, Crypt.Hkdf(z, t, "s2c", 32), Crypt.Hkdf(z, t, "c2s", 32));
-                return new Incoming { Link = link, Peer = peer, Delivery = f1[4] == 3 };
+                return new Incoming { Link = link, Peer = peer, Delivery = f1[4] == 3, Computer = f1[4] == 4 ? "pc" : f1[4] == 5 ? "mac" : null };
             }
         }
 
@@ -231,13 +231,13 @@ namespace Cometa
             }
         }
 
-        /// [computer]: entrega entre computadores, que não vira o "celular conectado" do outro lado.
-        public static Link Connect(Sock s, byte[] id, Peer peer, bool computer)
+        /// [mode]: 2 liga a um celular; 3 só entrega arquivos a um computador; 4 liga um Windows a outro computador.
+        public static Link Connect(Sock s, byte[] id, Peer peer, byte mode)
         {
             s.Timeout(10);
             using (var keys = new Cng.Agreement())
             {
-                var f1 = B.Join(Magic, new byte[] { (byte)(computer ? 3 : 2) }, id, keys.Public, B.Random(32));
+                var f1 = B.Join(Magic, new byte[] { mode }, id, keys.Public, B.Random(32));
                 s.Frame(f1);
                 var r = s.Frame();
                 if (r.Length != 129) throw new NotAuthorized();
@@ -272,6 +272,16 @@ namespace Cometa
         public Action<Progress> Progress = p => { };
         public Action<Outcome> Finished = o => { };
         public Action Closed = () => { };
+        /// Pedido do outro lado (abrir uma pasta, puxar um arquivo). Só computadores ligados entre si respondem.
+        public Func<int, byte[], KeyValuePair<int, byte[]>> Answer = (op, d) => new KeyValuePair<int, byte[]>(2, new byte[0]);
+        public string Address
+        {
+            get
+            {
+                try { var a = ((IPEndPoint)sock.S.RemoteEndPoint).Address; return (a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).ToString(); }
+                catch (Exception) { return ""; }
+            }
+        }
         /// O celular avisou que vale a pena olhar de novo.
         public Action Poked = () => { };
 
@@ -464,6 +474,13 @@ namespace Cometa
                             else CancelSend();
                             break;
                         case 7: return;
+                        case 8:
+                            need(6); var asked = B.Cut(b, 1, 5); int op = b[5]; var query = B.Cut(b, 6, len);
+                            ThreadPool.QueueUserWorkItem(_ =>
+                            {
+                                try { var r = Answer(op, query); Put(9, asked, new[] { (byte)r.Key }, r.Value); } catch (Exception) { }
+                            });
+                            break;
                         case 9: need(6); Answered(B.U32(b, 1), b[5], B.Cut(b, 6, len)); break;
                         case 10: Poked(); break;
                     }

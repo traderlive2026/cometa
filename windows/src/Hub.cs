@@ -90,6 +90,13 @@ namespace Cometa
         public Action Peek = () => { };
         List<string> received = new List<string>();
         long lastTick;
+        /// Onde caem os arquivos e o que outro computador pode ver.
+        public string Downloads = Folders.Downloads;
+        /// A conexão caiu, mas a janelinha continua na tela até a pessoa fechar.
+        public bool Lost;
+        /// Muda a cada conexão nova, para a tela saber quando abrir.
+        public int Session;
+        bool outgoing; Nearby last;
         public Pulls Pulls = new Pulls();
 
         public Hub(Store s) { Store = s; ui.CreateControl(); var h = ui.Handle; }
@@ -117,7 +124,11 @@ namespace Cometa
                     Post(() => PairDone(p, ok != null));
                 }
                 else if (inc.Delivery) Post(() => Receive(inc.Link));
-                else Post(() => Attach(inc.Link, inc.Peer));
+                else Post(() =>
+                {
+                    if (inc.Computer != null) Remember(inc.Peer.Id, inc.Computer);
+                    Attach(inc.Link, inc.Peer, false);
+                });
             });
             Mdns = new Mdns(me, Name, Listener.Port);
             Mdns.Start();
@@ -136,8 +147,9 @@ namespace Cometa
             }
         }
 
+        public bool Computer { get { return PhoneKind == "pc" || PhoneKind == "mac"; } }
         /// Como chamar o aparelho conectado nas mensagens.
-        public string Device { get { return PhoneKind == "tv" ? "TV" : PhoneKind == "tab" ? "tablet" : "celular"; } }
+        public string Device { get { return Computer ? "computador" : PhoneKind == "tv" ? "TV" : PhoneKind == "tab" ? "tablet" : "celular"; } }
         public string OnDevice { get { return PhoneKind == "tv" ? "na TV" : "no " + Device; } }
         public string TheDevice { get { return PhoneKind == "tv" ? "a TV" : "o " + Device; } }
         /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
@@ -150,17 +162,39 @@ namespace Cometa
             try { Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(id), kind); } catch { }
         }
 
-        void Attach(Link k, Peer p)
+        void Attach(Link k, Peer p, bool mine)
         {
             var old = Link;
-            if (old != null) { old.Closed = () => { }; ThreadPool.QueueUserWorkItem(_ => old.Close()); }
-            Link = k; Phone = p; received = new List<string>();
-            var folder = Folders.Downloads;
+            var kind = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(p.Id), null) as string;
+            bool computer = kind == "pc" || kind == "mac";
+            if (old != null)
+            {
+                bool refuse = false;
+                // Os dois clicaram ao mesmo tempo: os dois lados ficam com a ligação de quem tem o menor código.
+                if (computer && B.Same(Phone.Id, p.Id) && mine != outgoing)
+                {
+                    bool iAmLower = string.CompareOrdinal(B.Hex(Store.Me), B.Hex(p.Id)) < 0;
+                    refuse = mine != iAmLower;
+                }
+                // No meio de um envio ninguém toma o lugar.
+                else if (computer && State == State.Busy && !B.Same(Phone.Id, p.Id)) refuse = true;
+                if (refuse) { ThreadPool.QueueUserWorkItem(_ => k.Close()); return; }
+                old.Closed = () => { }; ThreadPool.QueueUserWorkItem(_ => old.Close());
+            }
+            if (!mine) last = null;
+            Link = k; Phone = p; outgoing = mine; Lost = false; Session++; received = new List<string>();
+            var folder = Downloads;
             var targets = new List<FileTarget>();           // só a thread de leitura mexe
             var pulls = new Pulls(); Pulls = pulls;
             k.Poked = () => Post(() => { if (Link == k) Peek(); });
+            // Só outro computador vê a pasta Downloads; um celular nunca.
+            if (computer) k.Answer = (op, body) => Share.Answer(folder, op, body, items => k.Send(items));
             k.Create = (n, size, tag) =>
             {
+                if (tag != null && computer && tag.StartsWith("/"))
+                {
+                    var into = new FileTarget(Share.Resolve(folder, tag), n); targets.Add(into); return into;
+                }
                 if (tag != null) return pulls.Target(tag, n);
                 var t = new FileTarget(folder, n); targets.Add(t); return t;
             };
@@ -177,14 +211,14 @@ namespace Cometa
                 if (!o.Sending) { pulls.BatchEnded(!o.Cancelled); saved = targets.Select(t => t.Final).Where(File.Exists).ToList(); targets.Clear(); }
                 Post(() => { if (Link == k) Finish(o, saved); });
             };
-            k.Closed = () => { pulls.FailAll(); Post(() => { if (Link == k) { Link = null; Phone = null; Set(State.Idle); } }); };
+            k.Closed = () => { pulls.FailAll(); Post(() => { if (Link == k) { Link = null; Lost = true; Set(State.Idle); } }); };
             k.Start(); Set(State.Idle);
         }
 
         /// Outro computador veio entregar arquivos: não mexe no celular conectado.
         void Receive(Link k)
         {
-            var folder = Folders.Downloads;
+            var folder = Downloads;
             var targets = new List<FileTarget>();
             k.Create = (n, size, tag) =>
             {
@@ -217,10 +251,12 @@ namespace Cometa
         {
             var k = Link; var list = paths.ToList();
             if (k == null || list.Count == 0) { System.Media.SystemSounds.Beep.Play(); return; }
+            bool computer = Computer;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 var items = Files.Expand(list);
-                if (into != null) foreach (var i in items) i.Name = Wire.Tagged(into, i.Name);
+                // Num computador a pasta vai com "/" na frente, para não se confundir com o número de um pedido.
+                if (into != null) foreach (var i in items) i.Name = Wire.Tagged(computer ? "/" + into : into, i.Name);
                 if (items.Count == 0) System.Media.SystemSounds.Beep.Play(); else k.Send(items);
             });
         }
@@ -281,7 +317,40 @@ namespace Cometa
             bool sending = Progress.Sending;
             ThreadPool.QueueUserWorkItem(_ => { if (sending) k.CancelSend(); else k.CancelReceive(); });
         }
-        public void Disconnect() { var k = Link; if (k != null) ThreadPool.QueueUserWorkItem(_ => k.Close()); }
+        /// A pessoa fechou: desliga e a janelinha some.
+        public void Disconnect()
+        {
+            var k = Link; Link = null; Phone = null; Lost = false;
+            if (k != null) ThreadPool.QueueUserWorkItem(_ => k.Close());
+            Set(State.Idle);
+        }
+        public bool CanReconnect { get { return Lost && last != null; } }
+        public void Reconnect(Action<string> say) { if (CanReconnect) Reach(last, new List<string>(), say, ok => { }); }
+
+        /// O que dá para saber de um aparelho, em linhas "rótulo: valor".
+        public List<string> Info(Nearby d)
+        {
+            var kinds = new Dictionary<string, string> { { "cel", "Celular" }, { "tab", "Tablet" }, { "tv", "TV" }, { "pc", "Computador Windows" }, { "mac", "Mac" } };
+            string kind; if (!kinds.TryGetValue(d.Kind ?? "", out kind)) kind = "Aparelho";
+            var l = new List<string> { "Nome: " + d.Name, "Tipo: " + kind, "IP: " + string.Join(", ", d.Hosts.Take(3).ToArray()) };
+            if (d.Port > 0) l.Add("Porta: " + d.Port);
+            if (d.System.Length > 0) l.Add("Sistema: " + d.System);
+            if (d.Version.Length > 0) l.Add("Cometa: " + d.Version);
+            l.Add("Autorizado: " + (Store.Find(d.Id) != null ? "sim" : "ainda não"));
+            l.Add("Código: " + B.Hex(d.Id).Substring(0, 8));
+            return l;
+        }
+        readonly Dictionary<string, Nearby> seen = new Dictionary<string, Nearby>();
+        public List<string> ConnectedInfo()
+        {
+            if (Phone == null) return new List<string>();
+            var ip = Link != null ? Link.Address : ""; Nearby d;
+            if (!seen.TryGetValue(B.Hex(Phone.Id), out d)) d = new Nearby { Id = Phone.Id, Name = Phone.Name, Kind = PhoneKind, Hosts = new List<string>() };
+            var copy = new Nearby { Id = d.Id, Name = Phone.Name, Kind = d.Kind, System = d.System, Version = d.Version, Hosts = ip.Length > 0 ? new List<string> { ip } : d.Hosts };
+            var l = Info(copy);
+            l.Add(Link != null ? "Situação: conectado" : "Situação: desconectado");
+            return l;
+        }
         public void ShowReceived()
         {
             var r = received.Where(File.Exists).ToList();
@@ -294,9 +363,12 @@ namespace Cometa
         /// Conecta (autorizando na primeira vez) e envia [files].
         public void Reach(Nearby d, List<string> files, Action<string> say, Action<bool> done)
         {
-            bool computer = d.Computer; var key = B.Hex(d.Id);
-            if (!computer) Remember(d.Id, d.Kind);
-            if (!computer && Phone != null && B.Same(Phone.Id, d.Id)) { if (files.Count > 0) Send(files); done(true); return; }
+            var key = B.Hex(d.Id);
+            // Computador que deixa ver a pasta fica ligado, como um celular. Arquivos soltos nele são só entregues.
+            bool computer = d.Computer && (files.Count > 0 || !d.Browses);
+            byte mode = (byte)(computer ? 3 : d.Computer ? 4 : 2);
+            Remember(d.Id, d.Kind); seen[key] = d;
+            if (!computer && Link != null && B.Same(Phone.Id, d.Id)) { if (files.Count > 0) Send(files); Session++; Changed(); done(true); return; }
             if (!reaching.Add(key)) return;
             say("Conectando a " + d.Name + "…");
             var me = Store.Me;
@@ -305,7 +377,7 @@ namespace Cometa
                 Func<Peer, Link> open = peer2 =>
                 {
                     var s = d.Dial();
-                    try { return Wire.Connect(s, me, peer2, computer); } catch { s.Close(); throw; }
+                    try { return Wire.Connect(s, me, peer2, mode); } catch { s.Close(); throw; }
                 };
                 var peer = Store.Find(d.Id); Link link = null; var why = d.Name + " não respondeu";
                 try
@@ -335,7 +407,8 @@ namespace Cometa
                     if (computer) Deliver(k, d.Name, files, say, done);
                     else
                     {
-                        if (Phone != null && B.Same(Phone.Id, peer.Id)) ThreadPool.QueueUserWorkItem(_ => k.Close()); else Attach(k, peer);
+                        if (Link != null && B.Same(Phone.Id, peer.Id) && outgoing) ThreadPool.QueueUserWorkItem(_ => k.Close()); else Attach(k, peer, true);
+                        last = d;
                         if (files.Count > 0) Send(files);
                         say(""); done(true);
                     }

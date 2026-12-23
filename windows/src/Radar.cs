@@ -15,6 +15,8 @@ namespace Cometa
         readonly Hub hub;
         public List<Nearby> Devices = new List<Nearby>();
         public string Note = "";
+        /// Cartão com as informações de um aparelho (botão direito); nulo = fechado.
+        public List<string> Card;
         bool paused; string hot;
         readonly System.Windows.Forms.Timer rest = new System.Windows.Forms.Timer { Interval = 300000 }, clear = new System.Windows.Forms.Timer { Interval = 8000 }, watch = new System.Windows.Forms.Timer { Interval = 80 };
         static readonly PointF[] Spots = {
@@ -36,7 +38,7 @@ namespace Cometa
             float w; if (!float.TryParse(Settings.Get("larguraRadar"), out w)) w = 760 * K;
             SizeTo(w, s);
             Location = new Point(s.Left + (s.Width - Width) / 2, s.Top + (s.Height - Height) / 2);
-            Note = ""; Show(); Activate(); Look_();
+            Note = ""; Card = null; Show(); Activate(); Look_();
         }
         void SizeTo(float width, Rectangle s)
         {
@@ -84,7 +86,11 @@ namespace Cometa
             if (!down && wasDown && !Bounds.Contains(p) && Math.Abs(p.X - from.X) < 6 && Math.Abs(p.Y - from.Y) < 6) Shut();
             wasDown = down;
         }
-        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Shut(); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Escape) return;
+            if (Card != null) { Card = null; Invalidate(); } else Shut();
+        }
 
         float Z { get { return Width / BaseW; } }
         Nearby Device(Point p)
@@ -120,6 +126,23 @@ namespace Cometa
             using (var edge = Look.Round(new RectangleF(2, 2, BaseW - 4, BaseH - 4), 26)) Look.Stroke(g, edge, Look.A(0.55), 3);
             // Por aqui se puxa para aumentar ou diminuir.
             using (var p = new Pen(Look.Gold, 3) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, BaseW - 51, BaseH - 51, 38, 38, 18, 54);
+            if (Card != null)
+            {
+                var box = new RectangleF(270, 160, 460, 46 + Card.Count * 30);
+                using (var shade = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) g.FillRectangle(shade, 0, 0, BaseW, BaseH);
+                using (var path = Look.Round(box, 18)) { Look.Fill(g, path, Look.Dark); Look.Stroke(g, path, Look.A(0.7), 2); }
+                for (int i = 0; i < Card.Count; i++)
+                    Look.Write(g, Card[i], 17, i == 0 ? Look.Gold : Look.Text, i == 0, new RectangleF(box.X + 24, box.Y + 22 + i * 30, box.Width - 48, 28), StringAlignment.Near);
+            }
+        }
+        /// Botão direito: informações do aparelho (ou deste computador).
+        public void Details(Point at)
+        {
+            var d = Device(at); float x = at.X / Z, y = at.Y / Z;
+            if (d != null) Card = hub.Info(d);
+            else if (Math.Pow(x - 500, 2) + Math.Pow(y - 330, 2) < 62 * 62)
+                Card = new List<string> { "Nome: " + hub.Name, "Este computador", "IP: " + string.Join(", ", Mdns.Addresses().ToArray()), "Porta: " + hub.Listener.Port, "Cometa: " + Build.Version };
+            Invalidate();
         }
         void Disc(Graphics g, PointF c, float r, string icon, string name, bool strong, bool lit)
         {
@@ -134,6 +157,8 @@ namespace Cometa
         Point? pulling, moving; int startW;
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (Card != null) { Card = null; Invalidate(); return; }
+            if (e.Button == MouseButtons.Right) { Details(e.Location); return; }
             if (e.Button != MouseButtons.Left) return;
             float x = e.X / Z, y = e.Y / Z;
             var d = Device(e.Location);
@@ -157,8 +182,8 @@ namespace Cometa
 
         void Tapped(Nearby d)
         {
-            if (!d.Computer) { Go(d, new List<string>()); return; }
-            // Em um computador, o clique serve para escolher o que enviar.
+            if (!d.Computer || d.Browses) { Go(d, new List<string>()); return; }
+            // Em um computador com Cometa antigo, o clique serve para escolher o que enviar.
             using (var o = new OpenFileDialog { Multiselect = true, Title = "Enviar para " + d.Name })
             {
                 choosing = true;
@@ -169,10 +194,11 @@ namespace Cometa
         }
         public void Go(Nearby d, List<string> files)
         {
+            bool delivery = d.Computer && (files.Count > 0 || !d.Browses);
             hub.Reach(d, files, Say, ok =>
             {
                 // Celular conectado: sai da frente para ele aparecer.
-                if (ok && !d.Computer) Shut();
+                if (ok && !delivery) Shut();
             });
         }
         void Say(string t) { Note = t; clear.Stop(); clear.Start(); Invalidate(); }

@@ -44,6 +44,12 @@ namespace Cometa
         public static void Stroke(Graphics g, GraphicsPath p, Color c, float w) { using (var pen = new Pen(c, w)) g.DrawPath(pen, p); }
         public static void Ring(Graphics g, PointF c, float r, Color color, float w) { using (var p = new Pen(color, w)) g.DrawEllipse(p, c.X - r, c.Y - r, 2 * r, 2 * r); }
 
+        /// Os três pontinhos discretos que abrem as opções.
+        public static void Dots(Graphics g, PointF c)
+        {
+            using (var b = new SolidBrush(A(0.8))) for (int i = -1; i <= 1; i++) g.FillEllipse(b, c.X + i * 7 - 2, c.Y - 2, 4, 4);
+        }
+
         /// Desenhos simples dos aparelhos, sem depender de fontes de ícones.
         public static void Device(Graphics g, string kind, PointF c, float z, Color color)
         {

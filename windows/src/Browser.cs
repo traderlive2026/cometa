@@ -67,9 +67,12 @@ namespace Cometa
 
         public void Show(bool files)
         {
-            Files = files; Items.Clear(); more = -1; turn++; busy = false; waiting.Clear(); selected.Clear(); anchor = -1; scroll = 0;
+            Files = files || hub.Computer; Items.Clear(); more = -1; turn++; busy = false; waiting.Clear(); selected.Clear(); anchor = -1; scroll = 0;
             Load(0); Invalidate();
         }
+        /// Sem conexão a lista fica vazia, com o aviso, até reconectar ou fechar.
+        public void Off() { if (Items.Count > 0 || note != Gone) { Clear(); note = Gone; Invalidate(); } }
+        const string Gone = "Desconectado.\nOs três pontinhos têm as opções.";
         public void Open(string p) { Folder = p; Show(true); }
         public void Clear() { turn++; Items.Clear(); more = -1; Folder = ""; waiting.Clear(); selected.Clear(); foreach (var b in cache.Values) b.Dispose(); cache.Clear(); }
 
@@ -154,7 +157,7 @@ namespace Cometa
         {
             var g = e.Graphics; Look.Smooth(g); g.ScaleTransform(k, k);
             Look.Write(g, hub.Phone != null ? hub.Phone.Name : "", 15, Look.Text, true, new RectangleF(34, 3, W - 68, 24));
-            Pill(g, Minus, "–", false, true);
+            Look.Dots(g, new PointF(Minus.X + Minus.Width / 2, Minus.Y + Minus.Height / 2));
             if (Files && Folder.Length > 0)
             {
                 Pill(g, Back, "‹ Voltar", false, true);
@@ -209,6 +212,12 @@ namespace Cometa
             }
             else if (hub.State == State.Done) Look.Write(g, hub.DoneB.Length == 0 ? hub.DoneA : hub.DoneA + " · " + hub.DoneB, 12, Look.Gold, true, new RectangleF(0, line, W, 20));
             else Look.Write(g, "Arraste para o computador ou solte aqui", 11, Look.Soft, false, new RectangleF(0, line, W, 18));
+            if (hub.Computer)
+            {
+                // De um computador só aparece a pasta Downloads.
+                if (Folder.Length == 0) Look.Write(g, "Downloads", 13, Look.Gold, true, new RectangleF(0, H - 36, W, 30));
+                return;
+            }
             var tabs = Tabs;
             using (var p = Look.Round(tabs, 17.5f)) Look.Stroke(g, p, Look.A(0.45), 1);
             float half = (tabs.Width - 8) / 2;
@@ -244,10 +253,10 @@ namespace Cometa
             }
             if (e.Button != MouseButtons.Left) return;
             var tabs = Tabs;
-            if (Minus.Contains(p)) Shrink();
+            if (Minus.Contains(p)) ((PhoneForm)Parent).ShowMenu(Parent.PointToClient(PointToScreen(e.Location)));
             else if (Files && Folder.Length > 0 && Back.Contains(p)) { var cut = Folder.LastIndexOf('/'); Open(cut < 0 ? "" : Folder.Substring(0, cut)); }
             else if (hub.State == State.Busy && Stop.Contains(p)) hub.Cancel();
-            else if (tabs.Contains(p))
+            else if (!hub.Computer && tabs.Contains(p))
             {
                 bool files = p.X > tabs.X + tabs.Width / 2;
                 if (files && Files) Folder = "";

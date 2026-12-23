@@ -139,9 +139,10 @@ namespace Cometa
         void Refresh()
         {
             Phone.Refresh2();
-            if (Hub.Link != null && !hidden) { if (!Phone.Visible) { Phone.Place(); Phone.Show(); } }
+            bool on = Hub.Link != null || Hub.Lost;
+            if (on && !hidden) { if (!Phone.Visible) { Phone.Place(); Phone.Show(); } if (Hub.Link != null) Phone.Connected(); }
             else if (Phone.Visible) Phone.Hide();
-            if (Hub.Link == null) hidden = false;
+            if (!on) hidden = false;
         }
 
         void Ask(Pairing p)
@@ -161,7 +162,7 @@ namespace Cometa
             label("Autorizar " + p.Peer.Name + "?", 14, 28, 12, Look.Text);
             label("Confira se o outro aparelho mostra este mesmo número:", 46, 36, 9.5f, Look.Soft);
             label(p.Code.Substring(0, 3) + " " + p.Code.Substring(3), 84, 52, 26, Look.Gold);
-            label("Depois disso os dois conectam e enviam sem perguntar.", 138, 36, 9.5f, Look.Soft);
+            label("Depois disso os dois conectam sem perguntar. Outro computador autorizado vê a sua pasta Downloads.", 138, 46, 9f, Look.Soft);
             Func<string, int, bool, Button> button = (t, x, full) =>
             {
                 var b = new Button { Text = t, Bounds = new Rectangle(x, 190, 158, 38), FlatStyle = FlatStyle.Flat, BackColor = full ? Look.Gold : Look.Dark, ForeColor = full ? Look.Dark : Look.Text, TabStop = false };
@@ -183,10 +184,10 @@ namespace Cometa
             };
             if (Hub.Phone != null)
             {
-                add("Conectado: " + Hub.Phone.Name, null);
+                add((Hub.Lost ? "Desconectado: " : "Conectado: ") + Hub.Phone.Name, null);
                 add((hidden ? "Mostrar " : "Esconder ") + Hub.TheDevice + (hidden ? " na tela" : " da tela"), () => { hidden = !hidden; Refresh(); });
                 add("Enviar arquivos…", Pick);
-                add("Desconectar", () => Hub.Disconnect());
+                add("Fechar a janelinha", () => Hub.Disconnect());
             }
             else add("Nenhum celular conectado", null);
             add("Dispositivos por perto", () => Radar.Open());

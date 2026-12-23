@@ -52,7 +52,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python test/windows/tv.py > /tmp/tv.txt 2>&1 &
           sleep 3
-          timeout 130 windows/saida/Visual.exe 'C:\r'
+          timeout 240 windows/saida/Visual.exe 'C:\r'
           echo "--- celular"; cat /tmp/celular.txt; echo "--- android"; cat /tmp/android.txt; echo "--- tv"; cat /tmp/tv.txt
           find /c/r /c/f/Documentos /c/tmp/par
           taskkill //F //IM java.exe //IM python.exe
