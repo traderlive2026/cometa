@@ -277,8 +277,14 @@ class MainActivity : Activity() {
                 } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
                 if (done && Hub.good) Hub.note.let { n -> Hub.main.postDelayed({ if (Hub.note === n) { Hub.note = null; Hub.tell() } }, 6000) }
-                buttons.addView(split("Desligar", { Hub.manual = true; Hub.note = null; Hub.stop() }, "Arquivos") { pick() },
-                    LinearLayout.LayoutParams(MATCH_PARENT, dp(56)).apply { topMargin = dp(10) })
+                val off = { Hub.manual = true; Hub.note = null; Hub.stop() }
+                // No controle remoto, dois botões separados: só o escolhido fica dourado.
+                val row = if (tv) LinearLayout(this).apply {
+                    clipChildren = false
+                    addView(pill("Arquivos", false) { tvFiles() }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
+                    addView(pill("Desligar", false) { off() }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(8) })
+                } else split("Desligar", { off() }, "Arquivos") { pick() }
+                buttons.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, dp(if (tv) 50 else 56)).apply { topMargin = dp(10) })
             }
         }
         newVersion?.let { v ->
@@ -318,8 +324,50 @@ class MainActivity : Activity() {
     }
 
     /** No controle remoto, o que está escolhido cresce um pouco e clareia. */
-    private fun glow(v: View) { v.isFocusable = true; v.setOnFocusChangeListener { x, on ->
-        x.animate().scaleX(if (on) 1.08f else 1f).scaleY(if (on) 1.08f else 1f).setDuration(120).start(); x.alpha = if (on) 1f else .75f }; v.alpha = .75f }
+    private fun glow(v: View) {
+        v.isFocusable = true
+        fun paint(on: Boolean) {
+            val b = v as? android.widget.Button
+            if (b == null) { v.alpha = if (on) 1f else .75f; return }
+            b.setTextColor(if (on) 0xFF15100A.toInt() else TEXT)
+            b.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(28f); setColor(if (on) GOLD else DARK); setStroke(dp(1), (GOLD and 0xFFFFFF) or 0x73000000)
+            }
+        }
+        v.setOnFocusChangeListener { x, on -> x.animate().scaleX(if (on) 1.08f else 1f).scaleY(if (on) 1.08f else 1f).setDuration(120).start(); paint(on) }
+        paint(v.isFocused)
+    }
+
+    /**
+     * A TV não tem seletor de arquivos: a lista de Downloads é feita aqui.
+     * Sem a permissão de todos os arquivos, o Android mostra só o que o próprio Cometa recebeu.
+     */
+    private fun tvFiles() {
+        val base = android.provider.MediaStore.Files.getContentUri("external")
+        val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path
+        val names = ArrayList<String>(); val uris = ArrayList<Uri>(); val types = ArrayList<String>()
+        runCatching {
+            contentResolver.query(base, arrayOf("_id", "_display_name", "mime_type"), "_data LIKE ? AND mime_type IS NOT NULL", arrayOf("$dir/%"), "date_modified DESC")?.use {
+                while (it.moveToNext() && names.size < 200) {
+                    names.add(it.getString(1) ?: continue); uris.add(android.content.ContentUris.withAppendedId(base, it.getLong(0))); types.add(it.getString(2))
+                }
+            }
+        }
+        val d = AlertDialog.Builder(this).setTitle("Downloads").setNegativeButton("Fechar", null)
+        if (names.isEmpty()) d.setMessage("Nenhum arquivo recebido ainda.")
+        else d.setItems(names.toTypedArray()) { _, i ->
+            AlertDialog.Builder(this).setTitle(names[i])
+                .setPositiveButton("Abrir") { _, _ ->
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uris[i], types[i]).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                        .onFailure { android.widget.Toast.makeText(this, "A TV não tem um app que abra este arquivo.", android.widget.Toast.LENGTH_LONG).show() }
+                }
+                .setNeutralButton("Enviar ao computador") { _, _ ->
+                    val hex = Hub.hex.ifEmpty { Store.last(this) ?: "" }
+                    if (hex.isNotEmpty()) Hub.send(this, hex, listOf(uris[i]))
+                }.show()
+        }
+        d.show()
+    }
 
     // Seletor do próprio Android: rápido e sem pedir acesso a todas as fotos.
     private fun pick() {
