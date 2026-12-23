@@ -117,7 +117,15 @@ namespace Cometa
             for (int i = 0; i < Devices.Count && i < Spots.Length; i++)
             {
                 var d = Devices[i];
-                Disc(g, Spots[i], 38, d.Kind, d.Name, false, hot == B.Hex(d.Id));
+                // Cada sistema com a sua cor e o nome embaixo.
+                var tint = d.Kind == "pc" ? Color.FromArgb(125, 183, 232) : d.Kind == "mac" ? Color.FromArgb(217, 217, 222) : Look.Gold;
+                // Brilho em volta do aro, na cor do sistema.
+                for (int glow = 9; glow >= 1; glow--) Look.Ring(g, Spots[i], 38, Color.FromArgb(13, tint), glow * 4);
+                Disc(g, Spots[i], 38, d.Kind, d.Name, false, hot == B.Hex(d.Id), tint, 3);
+                var system = d.Kind == "pc" ? "Windows" : d.Kind == "mac" ? "Mac" : d.Kind == "tv" ? "TV" : "Android";
+                var linked = hub.Find(d.Id);
+                if (linked != null && linked.Link != null) system += " · conectado";
+                Look.Write(g, system, 12, tint, true, new RectangleF(Spots[i].X - 85, Spots[i].Y + 38 + 26, 170, 18));
             }
             var line = Note;
             if (line.Length == 0 && paused) line = "Busca pausada. Clique para buscar de novo.";
@@ -144,11 +152,12 @@ namespace Cometa
                 Card = new List<string> { "Nome: " + hub.Name, "Este computador", "IP: " + string.Join(", ", Mdns.Addresses().ToArray()), "Porta: " + hub.Listener.Port, "Cometa: " + Build.Version };
             Invalidate();
         }
-        void Disc(Graphics g, PointF c, float r, string icon, string name, bool strong, bool lit)
+        void Disc(Graphics g, PointF c, float r, string icon, string name, bool strong, bool lit, Color? tint = null, float width = 1.5f)
         {
+            var color = tint ?? Look.Gold;
             using (var b = new SolidBrush(lit ? Look.Lit : Look.Dark)) g.FillEllipse(b, c.X - r, c.Y - r, 2 * r, 2 * r);
-            Look.Ring(g, c, r, Look.Gold, strong || lit ? 2.5f : 1.5f);
-            Look.Device(g, icon, c, r * 0.82f, Look.Gold);
+            Look.Ring(g, c, r, color, lit ? width + 1.5f : strong ? 2.5f : width);
+            Look.Device(g, icon, c, r * 0.82f, color);
             Look.Write(g, name, 14, Look.Text, true, new RectangleF(c.X - 85, c.Y + r + 6, 170, 22));
         }
 

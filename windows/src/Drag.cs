@@ -24,19 +24,22 @@ namespace Cometa
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int SHCreateStreamOnFileEx(string file, int mode, int attributes, bool create, IntPtr template, out IntPtr stream);
 
         public static bool Active;
-        readonly Hub hub; readonly List<Entry> files; readonly string folder;
+        /// Quem está sendo arrastado e de onde, para soltar na janelinha de outro aparelho.
+        public static Session Source; public static List<Entry> All;
+        readonly Session hub; readonly List<Entry> files; readonly string folder;
         public static readonly short Descriptor = (short)DataFormats.GetFormat("FileGroupDescriptorW").Id, Contents = (short)DataFormats.GetFormat("FileContents").Id;
         const int NoFormat = unchecked((int)0x80040064), Failed = unchecked((int)0x80004005);
 
-        public VirtualDrag(Hub h, List<Entry> f)
+        public VirtualDrag(Session h, List<Entry> f)
         {
             hub = h; files = f;
             folder = Path.Combine(Path.GetTempPath(), "Cometa-" + Guid.NewGuid().ToString("N"));
         }
 
-        public static void Start(Hub hub, List<Entry> files)
+        public static void Start(Session hub, List<Entry> all)
         {
-            var d = new VirtualDrag(hub, files); int effect;
+            var d = new VirtualDrag(hub, all.FindAll(x => !x.Dir)); int effect;
+            Source = hub; All = all;
             Application.OleRequired();
             Active = true;
             try { DoDragDrop(d, d, 1, out effect); } finally { Active = false; }

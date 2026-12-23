@@ -23,9 +23,32 @@ enum Share {
             case 1: return (0, try JSONSerialization.data(withJSONObject: list(root, q["p"] as? String ?? "", q["o"] as? Int ?? 0)))
             case 3: return (0, try thumb(resolve(root, q["p"] as? String ?? ""), q["z"] as? Int ?? 96))
             case 4: return (0, try JSONSerialization.data(withJSONObject: pull(root, q["i"] as? [[String: Any]] ?? [], send)))
+            case 5: return (0, try JSONSerialization.data(withJSONObject: delete(root, q["p"] as? [String] ?? [])))
+            case 6:
+                try rename(root, q["p"] as? String ?? "", q["n"] as? String ?? "")
+                return (0, Data("{}".utf8))
             default: return (2, Data())
             }
         } catch { return (2, Data()) }
+    }
+
+    /// Um item que existe dentro da pasta, nunca a própria pasta.
+    private static func item(_ root: URL, _ path: String) throws -> URL {
+        let u = try resolve(root, path)
+        if u.path == root.path || !FileManager.default.fileExists(atPath: u.path) { throw WireError.invalid }
+        return u
+    }
+    private static func delete(_ root: URL, _ paths: [String]) -> [String: Any] {
+        var failed: [Int] = []
+        for (n, p) in paths.enumerated() {
+            do { try FileManager.default.trashItem(at: item(root, p), resultingItemURL: nil) } catch { failed.append(n) }
+        }
+        return ["f": failed]
+    }
+    private static func rename(_ root: URL, _ path: String, _ name: String) throws {
+        let from = try item(root, path)
+        if name.isEmpty || name.hasPrefix(".") || name.contains("/") || name.contains("\0") { throw WireError.invalid }
+        try FileManager.default.moveItem(at: from, to: from.deletingLastPathComponent().appendingPathComponent(name))
     }
 
     private static func list(_ root: URL, _ path: String, _ from: Int) throws -> [String: Any] {

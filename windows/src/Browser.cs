@@ -22,7 +22,7 @@ namespace Cometa
     /// A Galeria e os Arquivos do celular, desenhados inteiros por aqui: só o que aparece na tela é pintado.
     class Browser : Control
     {
-        readonly Hub hub; readonly float k;
+        readonly Session hub; readonly float k;
         public bool Files; public string Folder = "";
         public readonly List<Entry> Items = new List<Entry>();
         int more = -1, turn; bool busy; string note = "";
@@ -31,7 +31,7 @@ namespace Cometa
         /// Pasta onde cai o que for solto aqui; nulo = Downloads do celular.
         public string DropFolder { get { return Files && Folder.Length > 0 ? Folder : null; } }
 
-        public Browser(Hub h, float scale)
+        public Browser(Session h, float scale)
         {
             hub = h; k = scale; AllowDrop = true; BackColor = Look.Dark;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Selectable, true);
@@ -251,6 +251,7 @@ namespace Cometa
                 if (e.Button == MouseButtons.Right) Menu_(e.Location);
                 Invalidate(); return;
             }
+            if (e.Button == MouseButtons.Right && Area.Contains(p)) { selected.Clear(); Invalidate(); Menu_(e.Location); return; }
             if (e.Button != MouseButtons.Left) return;
             var tabs = Tabs;
             if (Minus.Contains(p)) ((PhoneForm)Parent).ShowMenu(Parent.PointToClient(PointToScreen(e.Location)));
@@ -281,25 +282,108 @@ namespace Cometa
             if (e.Button != MouseButtons.Left || pressed < 0) return;
             var d = SystemInformation.DragSize;
             if (Math.Abs(e.X - down.X) < d.Width && Math.Abs(e.Y - down.Y) < d.Height) return;
-            var files = selected.Where(i => i < Items.Count && !Items[i].Dir).OrderBy(i => i).Select(i => Items[i]).ToList();
+            var files = Chosen();
             pressed = -1; keepSelection = false;
             if (files.Count > 0) VirtualDrag.Start(hub, files);
         }
-        void Menu_(Point at)
+        List<Entry> Chosen() { return selected.Where(i => i < Items.Count).OrderBy(i => i).Select(i => Items[i]).ToList(); }
+        /// Menu do botão direito. Sem nada escolhido, só o que vale para a pasta aberta.
+        public ContextMenuStrip Options()
         {
-            var chosen = selected.Where(i => i < Items.Count).Select(i => Items[i]).ToList();
+            var chosen = Chosen();
             var m = new ContextMenuStrip();
-            m.Items.Add("Copiar para Downloads", null, (s, e) => hub.Fetch(chosen.Select(c => c.Path)));
-            m.Items.Add("Salvar em…", null, (s, e) =>
+            if (chosen.Count > 0)
             {
-                using (var d = new FolderBrowserDialog())
+                m.Items.Add("Baixar para Downloads", null, (s, e) => hub.Fetch(chosen.Select(c => c.Path)));
+                m.Items.Add("Salvar em…", null, (s, e) =>
                 {
-                    if (d.ShowDialog() != DialogResult.OK) return;
-                    foreach (var c in chosen) hub.Pull(c.Path, c.Dir, Free(Path.Combine(d.SelectedPath, Cometa.Files.CleanName(c.n))), ok => { });
-                }
-            });
-            m.Show(this, at);
+                    using (var d = new FolderBrowserDialog())
+                    {
+                        if (d.ShowDialog() != DialogResult.OK) return;
+                        foreach (var c in chosen) hub.Pull(c.Path, c.Dir, Free(Path.Combine(d.SelectedPath, Cometa.Files.CleanName(c.n))), ok => { });
+                    }
+                });
+                if (chosen.Count == 1 && !chosen[0].Dir) m.Items.Add("Abrir e editar", null, (s, e) => Editing.Open(hub, chosen[0], Complain));
+                if (chosen.Count == 1) m.Items.Add("Renomear…", null, (s, e) => RenameChosen());
+                m.Items.Add("Copiar", null, (s, e) => Copy());
+            }
+            var paste = m.Items.Add("Colar aqui", null, (s, e) => Paste());
+            paste.Enabled = CanPaste;
+            if (chosen.Count > 0)
+            {
+                m.Items.Add(new ToolStripSeparator());
+                m.Items.Add("Apagar…", null, (s, e) => DeleteChosen());
+            }
+            return m;
         }
+        void Menu_(Point at) { Options().Show(this, at); }
+
+        /// Perguntas ao usuário; o teste troca por respostas prontas.
+        public static Func<string, bool> Confirm = t => MessageBox.Show(t, "Cometa", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        public static Func<string, string> AskName = old =>
+        {
+            using (var f = new Form { Text = "Renomear", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, TopMost = true, StartPosition = FormStartPosition.CenterScreen, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(360, 96), Font = new Font("Segoe UI", 9.5f) })
+            {
+                var box = new TextBox { Bounds = new Rectangle(12, 14, 336, 24), Text = old };
+                var ok = new Button { Text = "Renomear", Bounds = new Rectangle(162, 52, 90, 30), DialogResult = DialogResult.OK };
+                var no = new Button { Text = "Cancelar", Bounds = new Rectangle(258, 52, 90, 30), DialogResult = DialogResult.Cancel };
+                f.Controls.AddRange(new Control[] { box, ok, no }); f.AcceptButton = ok; f.CancelButton = no;
+                // Já vem escolhido só o nome, sem a extensão.
+                f.Shown += (s, e) => { box.Focus(); var dot = old.LastIndexOf('.'); box.Select(0, dot > 0 ? dot : old.Length); };
+                return f.ShowDialog() == DialogResult.OK ? box.Text.Trim() : null;
+            }
+        };
+        static void Complain(string why) { if (why != null) MessageBox.Show(why, "Cometa"); }
+        void After(string why) { Complain(why); Show(Files); }
+
+        public void DeleteChosen()
+        {
+            var chosen = Chosen(); if (chosen.Count == 0) return;
+            var what = chosen.Count == 1 ? "\"" + chosen[0].n + "\"" : chosen.Count + " itens";
+            var where = hub.Computer ? "Vai para a Lixeira do outro computador." : "Vai para a pasta \"Lixeira do Cometa\" " + hub.OnDevice + ".";
+            if (!Confirm("Apagar " + what + " de " + hub.Phone.Name + "?\n\n" + where)) return;
+            hub.Delete(chosen.Select(c => c.Path).ToList(), After);
+        }
+        public void RenameChosen()
+        {
+            var chosen = Chosen(); if (chosen.Count != 1) return;
+            var name = AskName(chosen[0].n);
+            if (string.IsNullOrEmpty(name) || name == chosen[0].n) return;
+            hub.Rename(chosen[0].Path, name, After);
+        }
+
+        // Copiar numa janelinha e colar em qualquer outra (ou em outra pasta).
+        static Session copiedFrom; static List<Entry> copied;
+        public void Copy()
+        {
+            var chosen = Chosen(); if (chosen.Count == 0) return;
+            copiedFrom = hub; copied = chosen;
+            try { Clipboard.Clear(); } catch (System.Runtime.InteropServices.ExternalException) { }
+        }
+        bool CanPaste { get { return Clipboard.ContainsFileDropList() || (copied != null && copiedFrom.Link != null); } }
+        public void Paste()
+        {
+            // O que foi copiado no Explorador de Arquivos vale mais, porque é mais novo.
+            if (Clipboard.ContainsFileDropList()) hub.Send(Clipboard.GetFileDropList().Cast<string>().ToArray(), DropFolder);
+            else if (copied != null) hub.CopyFrom(copiedFrom, copied, DropFolder);
+        }
+        public void Select(params string[] names)
+        {
+            selected.Clear();
+            for (int i = 0; i < Items.Count; i++) if (names.Contains(Items[i].n)) selected.Add(i);
+            Invalidate();
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Delete) DeleteChosen();
+            else if (e.KeyCode == Keys.F2) RenameChosen();
+            else if (e.KeyCode == Keys.F5) Show(Files);
+            else if (e.Control && e.KeyCode == Keys.C) Copy();
+            else if (e.Control && e.KeyCode == Keys.V) Paste();
+            else if (e.Control && e.KeyCode == Keys.A) { for (int i = 0; i < Items.Count; i++) selected.Add(i); Invalidate(); }
+        }
+
         static string Free(string path)
         {
             var p = path;

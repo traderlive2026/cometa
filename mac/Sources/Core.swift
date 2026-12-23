@@ -566,7 +566,9 @@ func cleanName(_ raw: String) -> String {
 final class FileTarget: Target {
     private let h: FileHandle, tmp: URL
     private(set) var final: URL
-    init(folder: URL, name: String) throws {
+    private let replace: Bool
+    init(folder: URL, name: String, replace: Bool = false) throws {
+        self.replace = replace
         final = folder.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: final.deletingLastPathComponent(), withIntermediateDirectories: true)
         tmp = final.deletingLastPathComponent().appendingPathComponent(".cometa-\(UUID().uuidString)")
@@ -578,6 +580,7 @@ final class FileTarget: Target {
         try h.close()
         let base = final, ext = base.pathExtension, stem = base.deletingPathExtension().lastPathComponent
         var n = 1
+        if replace && FileManager.default.fileExists(atPath: final.path) { try FileManager.default.trashItem(at: final, resultingItemURL: nil) }
         while FileManager.default.fileExists(atPath: final.path) {
             n += 1
             final = base.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")

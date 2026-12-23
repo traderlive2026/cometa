@@ -42,6 +42,12 @@ namespace Cometa
         readonly Dictionary<string, Svc> services = new Dictionary<string, Svc>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, List<string>> addresses = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         bool looking; string told = "";
+        /// Quem está na tela e quando respondeu pela última vez: some depois de [Grace] sem resposta.
+        class Seen { public Nearby N; public DateTime Ok; }
+        readonly Dictionary<string, Seen> live = new Dictionary<string, Seen>();
+        readonly HashSet<string> added = new HashSet<string>(), probing = new HashSet<string>();
+        static readonly TimeSpan Grace = TimeSpan.FromSeconds(3.5);
+        Timer beating;
 
         readonly string kind;
         public Mdns(byte[] id, string name, int tcpPort, string kind = "pc")
@@ -98,12 +104,79 @@ namespace Cometa
         {
             lock (gate)
             {
-                services.Clear(); addresses.Clear(); looking = true; told = ""; wait = 1000;
+                services.Clear(); addresses.Clear(); live.Clear(); added.Clear(); looking = true; told = ""; wait = 250;
                 if (asking == null) asking = new Timer(_ => Ask(), null, 0, Timeout.Infinite);
                 else asking.Change(0, Timeout.Infinite);
             }
+            // Só enquanto procura: bate na porta de cada um para mostrar logo quem está ligado e tirar quem caiu.
+            lock (gate)
+            {
+                if (beating == null) beating = new Timer(_ => Beat(), null, 0, 1000);
+                else beating.Change(0, 1000);
+            }
         }
-        public void Stop() { lock (gate) { looking = false; if (asking != null) asking.Change(Timeout.Infinite, Timeout.Infinite); } }
+        public void Stop()
+        {
+            lock (gate)
+            {
+                looking = false;
+                if (asking != null) asking.Change(Timeout.Infinite, Timeout.Infinite);
+                if (beating != null) beating.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+        }
+
+        static List<Nearby> Known()
+        {
+            var l = new List<Nearby>();
+            foreach (var line in Settings.Get("vistos").Split('\n'))
+            {
+                var f = line.Split('\t'); int port; byte[] other = f.Length == 8 ? Unhex(f[0]) : null;
+                if (other == null || !int.TryParse(f[3], out port) || port < 1 || port > 65535) continue;
+                l.Add(new Nearby { Id = other, Name = f[1], Kind = f[2], Port = port, Hosts = new List<string> { f[4] }, System = f[5], Version = f[6], Browses = f[7] == "1" });
+            }
+            return l;
+        }
+        /// Os vistos agora vão para a frente da lista; guarda no máximo 12.
+        static void Remember(List<Nearby> seen)
+        {
+            if (seen.Count == 0) return;
+            var all = seen.Concat(Known()).GroupBy(n => B.Hex(n.Id)).Select(g => g.First()).Take(12);
+            Func<string, string> clean = s => s.Replace('\t', ' ').Replace('\n', ' ');
+            Settings.Set("vistos", string.Join("\n", all.Select(n => string.Join("\t", new[] { B.Hex(n.Id), clean(n.Name), clean(n.Kind), n.Port.ToString(), n.Hosts[0], clean(n.System), clean(n.Version), n.Browses ? "1" : "0" })).ToArray()));
+        }
+        void Beat()
+        {
+            List<Nearby> all;
+            lock (gate) { if (!looking) return; all = live.Values.Select(v => v.N).ToList(); }
+            foreach (var n in all.Concat(Known()).GroupBy(n => B.Hex(n.Id)).Select(g => g.First())) Probe(n);
+            Tell();
+        }
+        /// Uma batida na porta: quem atende está ligado, com o Cometa aberto.
+        void Probe(Nearby n)
+        {
+            var key = B.Hex(n.Id);
+            if (B.Same(n.Id, id)) return;
+            lock (gate) if (!probing.Add(key)) return;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool there = false;
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+                    try
+                    {
+                        var r = s.BeginConnect(n.Hosts[0], n.Port, null, null);
+                        if (r.AsyncWaitHandle.WaitOne(1500)) { s.EndConnect(r); there = true; }
+                    }
+                    catch (Exception) { /* desligado ou mudou de endereço */ }
+                lock (gate)
+                {
+                    probing.Remove(key);
+                    if (!there || !looking) return;
+                    Seen v;
+                    if (live.TryGetValue(key, out v)) v.Ok = DateTime.UtcNow; else live[key] = new Seen { N = n, Ok = DateTime.UtcNow };
+                }
+                Tell();
+            });
+        }
 
         void Ask()
         {
@@ -332,8 +405,17 @@ namespace Cometa
                     s.Txt.TryGetValue("so", out so); s.Txt.TryGetValue("v", out v); s.Txt.TryGetValue("navega", out navega);
                     found[B.Hex(other)] = new Nearby { Id = other, Name = nome ?? "Aparelho", Kind = tipo ?? "mac", Port = s.Port, Hosts = hosts, System = so ?? "", Version = v ?? "", Browses = navega == "1" };
                 }
+                // O que a rede contou vale mais que a lembrança. Aparece na hora; depois quem mantém é a batida na porta.
+                Remember(found.Values.ToList());
+                foreach (var f in found)
+                {
+                    Seen v;
+                    if (live.TryGetValue(f.Key, out v)) { v.N = f.Value; if (added.Add(f.Key)) v.Ok = DateTime.UtcNow; }
+                    else if (added.Add(f.Key)) live[f.Key] = new Seen { N = f.Value, Ok = DateTime.UtcNow };
+                }
+                foreach (var gone in live.Where(v => DateTime.UtcNow - v.Value.Ok > Grace).Select(v => v.Key).ToList()) live.Remove(gone);
             }
-            var list = found.Values.OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(n => B.Hex(n.Id)).ToList();
+            List<Nearby> list; lock (gate) list = live.Values.Select(v => v.N).OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(n => B.Hex(n.Id)).ToList();
             var key = string.Join("|", list.Select(n => B.Hex(n.Id) + n.Name + n.Port + n.Hosts[0]));
             lock (gate) { if (key == told) return; told = key; }
             Changed(list);

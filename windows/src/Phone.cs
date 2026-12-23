@@ -16,14 +16,14 @@ namespace Cometa
         float Ratio { get { return SmallW / SmallH; } }
         float Line { get { return Tv ? 340 : 430; } }
         string Saved { get { return Tv ? "alturaTV" : "altura"; } }
-        bool wasTv; int session;
-        readonly Hub hub;
+        bool wasTv; int turn;
+        readonly Session hub;
         public readonly Browser Browser;
         public bool Big;
         bool hot;
         readonly ContextMenuStrip menu = new ContextMenuStrip();
 
-        public PhoneForm(Hub h)
+        public PhoneForm(Session h)
         {
             hub = h; Browser = new Browser(h, K) { Visible = false };
             Browser.Shrink = () => Toggle();
@@ -71,6 +71,12 @@ namespace Cometa
             Stretch(h, Bounds, c.X > s.Left + s.Width / 2, c.Y < s.Top + s.Height / 2);
             var b = Bounds;
             Location = new Point(Math.Max(s.Left, Math.Min(b.X, s.Right - b.Width)), Math.Max(s.Top, Math.Min(b.Y, s.Bottom - b.Height)));
+        }
+        /// Cabe num espaço, para várias ficarem lado a lado.
+        public void FitInside(int w, int h)
+        {
+            int height = (int)Math.Min(Math.Min(Height, h), w / Ratio);
+            Stretch(Math.Max(height, SmallH * K), Bounds, false, true);
         }
         public void Toggle() { Toggle(true); }
         void Toggle(bool focus)
@@ -226,13 +232,17 @@ namespace Cometa
 
         // MARK: Soltar arquivos
 
+        /// Arrastando do aparelho de outra janelinha para esta.
+        bool Between { get { return VirtualDrag.Active && VirtualDrag.Source != hub; } }
+
         public static string[] Dropped(DragEventArgs e) { return VirtualDrag.Active ? null : e.Data.GetData(DataFormats.FileDrop) as string[]; }
         void Hot(bool on) { if (hot != on) { hot = on; Invalidate(); } }
-        public void Over(DragEventArgs e) { bool ok = hub.Link != null && Dropped(e) != null; e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None; Hot(ok); }
+        public void Over(DragEventArgs e) { bool ok = hub.Link != null && (Dropped(e) != null || Between); e.Effect = ok ? DragDropEffects.Copy : DragDropEffects.None; Hot(ok); }
         public void Drop(DragEventArgs e)
         {
             var u = Dropped(e); Hot(false);
             if (u != null) hub.Send(u, Big ? Browser.DropFolder : null);
+            else if (Between) hub.CopyFrom(VirtualDrag.Source, VirtualDrag.All, Big ? Browser.DropFolder : null);
         }
         protected override void OnDragEnter(DragEventArgs e) { Over(e); }
         protected override void OnDragOver(DragEventArgs e) { Over(e); }
@@ -247,8 +257,8 @@ namespace Cometa
         /// Conexão nova: computador já abre mostrando a pasta Downloads dele.
         public void Connected()
         {
-            if (session == hub.Session) return;
-            session = hub.Session;
+            if (turn == hub.Turn) return;
+            turn = hub.Turn;
             if (hub.Computer) { Browser.Files = true; Browser.Folder = ""; if (!Big) Toggle(false); else Browser.Show(true); }
             else if (Big) Browser.Show(Browser.Files);
         }

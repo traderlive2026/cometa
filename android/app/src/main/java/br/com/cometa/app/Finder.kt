@@ -9,6 +9,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -20,10 +21,17 @@ class Found(val hex: String, val name: String, val host: InetAddress, val port: 
 
 /** Procura aparelhos na rede. Só trabalha entre [start] e [stop]. */
 @Suppress("DEPRECATION")
-class Finder(c: Context, private val changed: (List<Found>) -> Unit) {
+class Finder(private val c: Context, private val changed: (List<Found>) -> Unit) {
     private val nsd = c.getSystemService(NsdManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val found = LinkedHashMap<String, Found>()
+    /** Já vistos que respondem agora no endereço de antes: aparecem sem esperar o aviso da rede. */
+    private val live = LinkedHashMap<String, Pair<Found, Long>>()
+    private val added = HashSet<String>()
+    private var told = ""
+    private val probing = HashSet<String>()
+    private val memory = c.getSharedPreferences("vistos", Context.MODE_PRIVATE)
+    private var round = 0
     private val todo = ArrayDeque<NsdServiceInfo>()
     private var busy = false
     private val me = Store.myId(c).hex()
@@ -31,7 +39,7 @@ class Finder(c: Context, private val changed: (List<Found>) -> Unit) {
 
     fun start() {
         if (on != null) return
-        found.clear(); todo.clear(); busy = false
+        found.clear(); live.clear(); added.clear(); told = ""; todo.clear(); busy = false; round++
         val l = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(t: String) {}
             override fun onDiscoveryStopped(t: String) {}
@@ -39,14 +47,64 @@ class Finder(c: Context, private val changed: (List<Found>) -> Unit) {
             override fun onStopDiscoveryFailed(t: String, e: Int) {}
             override fun onServiceFound(s: NsdServiceInfo) { main.post { if (on === this) { todo.add(s); next() } } }
             override fun onServiceLost(s: NsdServiceInfo) {
-                main.post { if (on === this && found.remove(s.serviceName) != null) changed(found.values.toList()) }
+                main.post { if (on === this && found.remove(s.serviceName) != null) tell() }
             }
         }
         on = l
         runCatching { nsd.discoverServices("_cometa._tcp", NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { on = null }
+        beat(round)
     }
 
-    fun stop() { on?.let { runCatching { nsd.stopServiceDiscovery(it) } }; on = null }
+    fun stop() { on?.let { runCatching { nsd.stopServiceDiscovery(it) } }; on = null; round++ }
+
+    /** A rede contou algo: aparece na hora; depois quem mantém na tela é a batida na porta. */
+    private fun tell() {
+        for (f in found.values) {
+            if (added.add(f.hex)) live[f.hex] = f to SystemClock.elapsedRealtime() else live[f.hex]?.let { live[f.hex] = f to it.second }
+        }
+        publish()
+    }
+
+    /** Sem resposta por 3,5 segundos o aparelho sai da tela. A tela só é avisada quando algo muda. */
+    private fun publish() {
+        val now = SystemClock.elapsedRealtime()
+        live.values.removeAll { now - it.second > 3500 }
+        val list = live.values.map { it.first }.sortedBy { it.name + it.hex }
+        val key = list.joinToString("|") { it.hex + it.name + it.host + it.port }
+        if (key != told) { told = key; changed(list) }
+    }
+
+    /** Uma vez por segundo, só enquanto procura, bate na porta de cada um. */
+    private fun beat(mine: Int) {
+        if (on == null || round != mine) return
+        (live.values.map { it.first } + known()).distinctBy { it.hex }.forEach { probe(it, mine) }
+        publish()
+        main.postDelayed({ beat(mine) }, 1000)
+    }
+
+    private fun known(): List<Found> = memory.all.values.mapNotNull { v ->
+        val f = (v as? String)?.split('\t') ?: return@mapNotNull null
+        if (f.size != 7 || f[0] == me) return@mapNotNull null
+        val host = runCatching { InetAddress.getByName(f[3]) }.getOrNull() ?: return@mapNotNull null
+        Found(f[0], f[1], host, f[4].toIntOrNull() ?: return@mapNotNull null, f[2], f[5], f[6])
+    }
+
+    private fun remember(f: Found) {
+        fun clean(s: String) = s.replace('\t', ' ')
+        if (memory.all.size >= 24) memory.edit().clear().apply()
+        memory.edit().putString(f.hex, listOf(f.hex, clean(f.name), clean(f.kind), f.host.hostAddress ?: return, f.port.toString(), clean(f.system), clean(f.version)).joinToString("\t")).apply()
+    }
+
+    /** Uma batida na porta: quem atende está ligado, com o Cometa aberto. */
+    private fun probe(f: Found, mine: Int) {
+        if (!probing.add(f.hex)) return
+        Thread {
+            runCatching { Net.dial(c, f.host, f.port, 1500).close() }.onSuccess {
+            main.post { if (on != null && round == mine) { live[f.hex] = (live[f.hex]?.first ?: f) to SystemClock.elapsedRealtime(); publish() } }
+            }
+            main.post { probing.remove(f.hex) }
+        }.start()
+    }
 
     // O Android resolve um serviço de cada vez.
     private fun next() {
@@ -67,7 +125,8 @@ class Finder(c: Context, private val changed: (List<Found>) -> Unit) {
                         val name = i.attributes["nome"]?.let { String(it) } ?: i.serviceName
                         fun text(k: String) = i.attributes[k]?.let { String(it) }
                         found[s.serviceName] = Found(id, name, host, i.port, text("tipo") ?: "mac", text("so") ?: "", text("v") ?: "")
-                        changed(found.values.toList())
+                        remember(found[s.serviceName]!!)
+                        tell()
                     }
                     if (on != null) next()
                 }

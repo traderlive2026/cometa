@@ -46,5 +46,6 @@ Para um computador ver a pasta Downloads do outro, quem conecta usa `04` (Window
 | 10 OLHE | o celular avisa que vale a pena pedir de novo |
 
 Operações do PEDIR (caminhos relativos ao armazenamento comum): 1 abrir pasta `{p,o}`, 2 galeria `{o}`, 3 miniatura JPEG `{p,i,m,z}`,
-4 puxar `{i:[{k,p}]}`. O que foi puxado volta como um LOTE normal, com o nome `\u0001k\u0001nome` quando `k` > 0.
+4 puxar `{i:[{k,p}]}`, 5 apagar `{p:[...]}` (responde `{f:[índices que falharam]}`; vai para a Lixeira no computador e para a pasta "Lixeira do Cometa" no Android),
+6 renomear `{p,n}`. Um nome que chega como `\u0001=pasta\u0001nome` (computador: `=/pasta`) toma o lugar do arquivo que já está lá, e o antigo vai para a lixeira: é a volta de um arquivo editado. O que foi puxado volta como um LOTE normal, com o nome `\u0001k\u0001nome` quando `k` > 0.
 Na outra direção, `\u0001pasta\u0001nome` grava na pasta do celular que estava aberta. Quem não conhece um tipo o ignora.

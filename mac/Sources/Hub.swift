@@ -126,8 +126,9 @@ final class Hub {
         // Só outro computador vê a pasta Downloads; um celular nunca.
         if isComputer { k.answer = { [weak k] op, body in Share.answer(folder, op, body) { k?.send($0) } } }
         k.create = { n, _, tag in
-            if let tag, isComputer, tag.hasPrefix("/") {
-                let t = try FileTarget(folder: Share.resolve(folder, tag), name: n); targets.append(t); return t
+            // "=" na frente: é a volta de um arquivo editado lá, e toma o lugar do antigo.
+            if let tag, isComputer, tag.hasPrefix("/") || tag.hasPrefix("=/") {
+                let t = try FileTarget(folder: Share.resolve(folder, String(tag.drop { $0 == "=" })), name: n, replace: tag.hasPrefix("=")); targets.append(t); return t
             }
             if let tag { return try pulls.target(tag, n) }
             let t = try FileTarget(folder: folder, name: n); targets.append(t); return t

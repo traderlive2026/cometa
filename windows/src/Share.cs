@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
+using Microsoft.VisualBasic.FileIO;
 
 namespace Cometa
 {
@@ -37,6 +38,8 @@ namespace Cometa
                 var q = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body));
                 if (op == 1) return Ok(json.Serialize(List(root, (string)q["p"], q.ContainsKey("o") ? Convert.ToInt32(q["o"]) : 0)));
                 if (op == 3) return new KeyValuePair<int, byte[]>(0, Thumb(Resolve(root, (string)q["p"]), q.ContainsKey("z") ? Convert.ToInt32(q["z"]) : 96));
+                if (op == 5) return Ok(json.Serialize(Delete(root, (System.Collections.IEnumerable)q["p"])));
+                if (op == 6) { Rename(root, (string)q["p"], (string)q["n"]); return Ok("{}"); }
                 if (op == 4) return Ok(json.Serialize(Pull(root, (System.Collections.IEnumerable)q["i"], send)));
             }
             catch (Exception) { }
@@ -58,6 +61,44 @@ namespace Cometa
                 e.Add(one); size += Encoding.UTF8.GetByteCount(f.Name) + 60;
             }
             return new Dictionary<string, object> { { "e", e }, { "o", i < all.Count ? i : -1 } };
+        }
+
+        public static void Recycle(string path)
+        {
+            if (Directory.Exists(path)) FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            else FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        }
+        /// Um item que existe dentro da pasta, nunca a própria pasta.
+        static string Item_(string root, string path)
+        {
+            var at = Resolve(root, path);
+            if (at == root || !(File.Exists(at) || Directory.Exists(at))) throw new IOException("não existe");
+            return at;
+        }
+        static Dictionary<string, object> Delete(string root, System.Collections.IEnumerable paths)
+        {
+            var failed = new List<int>(); int n = 0;
+            foreach (string p in paths)
+            {
+                try { Recycle(Item_(root, p)); } catch (Exception) { failed.Add(n); }
+                n++;
+            }
+            return new Dictionary<string, object> { { "f", failed } };
+        }
+        static void Rename(string root, string path, string name)
+        {
+            var from = Item_(root, path);
+            if (name.IndexOf('/') >= 0) throw new IOException("nome inválido");
+            var to = Resolve(Path.GetDirectoryName(from), name);
+            if (to == Path.GetDirectoryName(from)) throw new IOException("nome inválido");
+            // Só mudar maiúsculas é permitido; passar por cima de outro, não.
+            if (!string.Equals(from, to, StringComparison.OrdinalIgnoreCase) && (File.Exists(to) || Directory.Exists(to))) throw new IOException("já existe");
+            if (Directory.Exists(from))
+            {
+                var step = from + " " + Guid.NewGuid().ToString("N"); Directory.Move(from, step);
+                try { Directory.Move(step, to); } catch { Directory.Move(step, from); throw; }
+            }
+            else File.Move(from, to);
         }
 
         static byte[] Thumb(string file, int z)

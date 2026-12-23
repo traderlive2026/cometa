@@ -53,6 +53,8 @@ object Browse {
             2 -> gallery(c, q.optInt("o")).toString().toByteArray()
             3 -> thumb(c, q.optString("p"), q.optLong("i"), q.optInt("m") == 1, q.optInt("z", 240).coerceIn(64, 512))
             4 -> pull(q.getJSONArray("i"), send).toString().toByteArray()
+            5 -> delete(c, q.getJSONArray("p")).toString().toByteArray()
+            6 -> { rename(c, q.getString("p"), q.getString("n")); "{}".toByteArray() }
             else -> return 2 to ByteArray(0)
         }
     }
@@ -122,8 +124,43 @@ object Browse {
         return JSONObject().put("f", missing).put("v", empty)
     }
 
-    /** Grava na pasta que estava aberta no Mac. */
-    fun target(c: Context, folder: String, name: String): Target {
+    private const val TRASH = "Lixeira do Cometa"
+    /** Um item que existe, nunca o armazenamento inteiro. */
+    private fun item(path: String): File = file(path).also { if (it == root || !it.exists()) throw IOException("não existe") }
+    private fun free(dir: File, want: File): File {
+        var f = File(dir, want.name); var n = 1
+        while (f.exists()) { n++; f = File(dir, want.nameWithoutExtension + " ($n)" + if (want.extension.isEmpty()) "" else "." + want.extension) }
+        return f
+    }
+    private fun scan(c: Context, vararg f: File) = MediaScannerConnection.scanFile(c, f.map { it.path }.toTypedArray(), null, null)
+
+    /** Apagar leva para a pasta "Lixeira do Cometa", para dar para desfazer. O que já está nela some de vez. */
+    private fun trash(c: Context, f: File) {
+        val bin = File(root, TRASH)
+        if (f == bin || f.path.startsWith(bin.path + "/")) { if (!f.deleteRecursively()) throw IOException("não apagou") }
+        else {
+            bin.mkdirs()
+            if (!f.renameTo(free(bin, f))) throw IOException("não apagou")
+        }
+        scan(c, f)
+    }
+    private fun delete(c: Context, paths: JSONArray): JSONObject {
+        val failed = JSONArray()
+        for (n in 0 until paths.length()) runCatching { trash(c, item(paths.getString(n))) }.onFailure { failed.put(n) }
+        return JSONObject().put("f", failed)
+    }
+    private fun rename(c: Context, path: String, name: String) {
+        val f = item(path)
+        if (name.isEmpty() || name.startsWith(".") || '/' in name) throw IOException("nome inválido")
+        val to = File(f.parentFile, name)
+        if (to.exists() && !to.path.equals(f.path, ignoreCase = true)) throw IOException("já existe")
+        if (!f.renameTo(to)) throw IOException("não renomeou")
+        scan(c, f, to)
+    }
+
+    /** Grava na pasta que estava aberta no Mac. Com "=" na frente, toma o lugar do que já está lá. */
+    fun target(c: Context, asked: String, name: String): Target {
+        val replace = asked.startsWith("="); val folder = asked.removePrefix("=")
         if (!allowed(c)) throw IOException("sem acesso")
         val base = file(folder); val want = File(base, name); val dir = want.parentFile!!
         if (!dir.canonicalFile.path.startsWith(base.path)) throw IOException("fora da pasta")
@@ -134,8 +171,8 @@ object Browse {
             override fun write(b: ByteArray, off: Int, len: Int) = o.write(b, off, len)
             override fun commit() {
                 o.close()
-                var f = want; var n = 1
-                while (f.exists()) { n++; f = File(dir, want.nameWithoutExtension + " ($n)" + if (want.extension.isEmpty()) "" else "." + want.extension) }
+                if (replace && want.isFile) trash(c, want)
+                val f = free(dir, want)
                 if (!tmp.renameTo(f)) throw IOException("não gravou")
                 MediaScannerConnection.scanFile(c, arrayOf(f.path), null, null)
             }

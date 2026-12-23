@@ -541,8 +541,10 @@ namespace Cometa
     {
         readonly FileStream h; readonly string tmp;
         public string Final;
-        public FileTarget(string folder, string name)
+        readonly bool replace;
+        public FileTarget(string folder, string name, bool replace = false)
         {
+            this.replace = replace;
             Final = Path.Combine(folder, name);
             var dir = Path.GetDirectoryName(Final);
             Directory.CreateDirectory(dir);
@@ -554,6 +556,8 @@ namespace Cometa
         {
             h.Close();
             string dir = Path.GetDirectoryName(Final), stem = Path.GetFileNameWithoutExtension(Final), ext = Path.GetExtension(Final);
+            // Voltando de uma edição: o antigo vai para a Lixeira e o novo fica com o nome dele.
+            if (replace && File.Exists(Final)) Share.Recycle(Final);
             for (int n = 2; File.Exists(Final) || Directory.Exists(Final); n++) Final = Path.Combine(dir, stem + " " + n + ext);
             File.Move(tmp, Final);
         }

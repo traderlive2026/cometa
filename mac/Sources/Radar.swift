@@ -1,3 +1,4 @@
+import Network
 import AppKit
 
 /// Um aparelho com o Cometa que apareceu na rede.
@@ -25,15 +26,68 @@ final class Search: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
         guard browser == nil else { return }
         let b = NetServiceBrowser(); b.delegate = self; browser = b
         b.searchForServices(ofType: "_cometa._tcp.", inDomain: "local.")
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.beat() }
+        RunLoop.main.add(t, forMode: .common); beating = t
+        beat()
+    }
+    /// Já vistos que respondem agora no endereço de antes aparecem sem esperar o aviso da rede.
+    private var live: [Data: (n: Nearby, ok: Date)] = [:]
+    private var added = Set<Data>()
+    private var beating: Timer?
+    /// Sem resposta por este tempo, o aparelho sai da tela.
+    private static let grace: TimeInterval = 3.5
+    private func beat() {
+        var all = live.values.map { $0.n }, ids = Set(all.map { $0.id })
+        for n in Self.known() where !ids.contains(n.id) { ids.insert(n.id); all.append(n) }
+        all.forEach(probe)
+        publish()
+    }
+    private static func known() -> [Nearby] {
+        (UserDefaults.standard.stringArray(forKey: "vistos") ?? []).compactMap { line in
+            let f = line.components(separatedBy: "\t")
+            guard f.count == 8, let id = Data(base64Encoded: f[0]), id.count == 16, let port = UInt16(f[3]), port > 0 else { return nil }
+            var n = Nearby(id: id, name: f[1], kind: f[2], hosts: [f[4]], port: port)
+            n.system = f[5]; n.version = f[6]; n.browses = f[7] == "1"
+            return n
+        }
+    }
+    private static func remember(_ seen: [Nearby]) {
+        guard !seen.isEmpty else { return }
+        var ids = Set<Data>()
+        let all = (seen + known()).filter { ids.insert($0.id).inserted }.prefix(12)
+        func clean(_ s: String) -> String { s.replacingOccurrences(of: "\t", with: " ") }
+        UserDefaults.standard.set(all.map { [$0.id.base64EncodedString(), clean($0.name), clean($0.kind), "\($0.port)", $0.hosts.first ?? "", clean($0.system), clean($0.version), $0.browses ? "1" : "0"].joined(separator: "\t") }, forKey: "vistos")
+    }
+    /// Uma batida na porta: quem atende está ligado, com o Cometa aberto.
+    private func probe(_ n: Nearby) {
+        guard n.id != me, let host = n.hosts.first, let port = NWEndpoint.Port(rawValue: n.port) else { return }
+        let c = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let run = browser
+        c.stateUpdateHandler = { [weak self] st in
+            guard case .ready = st else { return }
+            c.cancel()
+            if let self, self.browser != nil, self.browser === run { self.live[n.id] = (self.live[n.id]?.n ?? n, Date()); self.publish() }
+        }
+        c.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { c.stateUpdateHandler = nil; c.cancel() }
     }
     func stop() {
         browser?.stop(); browser = nil
-        seen.forEach { $0.delegate = nil; $0.stop() }; seen = []; found = [:]
+        seen.forEach { $0.delegate = nil; $0.stop() }; seen = []; found = [:]; live = [:]; added = []; beating?.invalidate(); beating = nil
     }
+    /// A rede contou algo: aparece na hora; depois quem mantém na tela é a batida na porta.
     private func tell() {
         var one: [Data: Nearby] = [:]
         for n in found.values { one[n.id] = n }
-        changed(one.values.sorted { ($0.name, $0.id.base64EncodedString()) < ($1.name, $1.id.base64EncodedString()) })
+        Self.remember(Array(one.values))
+        for (id, n) in one {
+            if added.insert(id).inserted { live[id] = (n, Date()) } else if let v = live[id] { live[id] = (n, v.ok) }
+        }
+        publish()
+    }
+    private func publish() {
+        live = live.filter { Date().timeIntervalSince($0.value.ok) <= Self.grace }
+        changed(live.values.map { $0.n }.sorted { ($0.name, $0.id.base64EncodedString()) < ($1.name, $1.id.base64EncodedString()) })
     }
     func netServiceBrowser(_ b: NetServiceBrowser, didFind s: NetService, moreComing: Bool) {
         seen.append(s); s.delegate = self; s.resolve(withTimeout: 8)
@@ -121,7 +175,18 @@ final class RadarView: NSView {
         disc(c, 44, "laptopcomputer", "Este Mac", strong: true, lit: false)
         for (d, p) in zip(devices, Self.spots) {
             let icon = ["cel": "iphone.gen2", "tab": "ipad", "tv": "tv", "pc": "desktopcomputer"][d.kind] ?? "laptopcomputer"
-            disc(p, 38, icon, d.name, strong: false, lit: hot == d.id)
+            // Cada sistema com a sua cor e o nome embaixo.
+            let tint = d.kind == "pc" ? NSColor(srgbRed: 0.49, green: 0.72, blue: 0.91, alpha: 1) : d.kind == "mac" ? NSColor(srgbRed: 0.85, green: 0.85, blue: 0.87, alpha: 1) : Look.gold
+            // Brilho em volta do aro, na cor do sistema.
+            tint.withAlphaComponent(0.05).setStroke()
+            for glow in stride(from: 9, through: 1, by: -1) {
+                let ring = NSBezierPath(ovalIn: NSRect(x: p.x - 38, y: p.y - 38, width: 76, height: 76)); ring.lineWidth = CGFloat(glow * 4); ring.stroke()
+            }
+            disc(p, 38, icon, d.name, strong: false, lit: hot == d.id, tint: tint, width: 3)
+            let system = d.kind == "pc" ? "Windows" : d.kind == "mac" ? "Mac" : d.kind == "tv" ? "TV" : "Android"
+            let st = NSMutableParagraphStyle(); st.alignment = .center
+            (system as NSString).draw(in: NSRect(x: p.x - 85, y: p.y + 38 + 28, width: 170, height: 18), withAttributes:
+                [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: tint, .paragraphStyle: st])
         }
         var line = note
         if line.isEmpty && paused { line = "Busca pausada. Clique para buscar de novo." }
@@ -152,11 +217,11 @@ final class RadarView: NSView {
     }
     override func rightMouseDown(with e: NSEvent) { if card != nil { card = nil } else { inspect(convert(e.locationInWindow, from: nil)) } }
 
-    private func disc(_ c: NSPoint, _ r: CGFloat, _ icon: String, _ name: String, strong: Bool, lit: Bool) {
+    private func disc(_ c: NSPoint, _ r: CGFloat, _ icon: String, _ name: String, strong: Bool, lit: Bool, tint: NSColor = Look.gold, width: CGFloat = 1.5) {
         let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
         (lit ? NSColor(srgbRed: 0.2, green: 0.15, blue: 0.1, alpha: 1) : Look.dark).setFill(); p.fill()
-        p.lineWidth = strong || lit ? 2.5 : 1.5; Look.gold.setStroke(); p.stroke()
-        if let i = Look.symbol(icon, r * 0.72, Look.gold) ?? Look.symbol("iphone", r * 0.72, Look.gold) {
+        p.lineWidth = lit ? width + 1.5 : strong ? 2.5 : width; tint.setStroke(); p.stroke()
+        if let i = Look.symbol(icon, r * 0.72, tint) ?? Look.symbol("iphone", r * 0.72, tint) {
             i.draw(in: NSRect(x: c.x - i.size.width / 2, y: c.y - i.size.height / 2, width: i.size.width, height: i.size.height),
                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }

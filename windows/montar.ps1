@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force saida | Out-Null
 namespace Cometa { static class Build { public const string Version = "$Versao", Repo = "$Repo", Key = "$chave"; } }
 "@ | Set-Content -Encoding UTF8 saida\Build.cs
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$refs = "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll", "/r:System.Numerics.dll", "/r:System.Security.dll", "/r:System.Web.Extensions.dll"
+$refs = "/r:System.dll", "/r:System.Core.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll", "/r:System.Numerics.dll", "/r:System.Security.dll", "/r:System.Web.Extensions.dll", "/r:Microsoft.VisualBasic.dll"
 $fontes = @(Get-ChildItem src\*.cs | ForEach-Object { $_.FullName }) + "saida\Build.cs"
 & $csc /nologo /codepage:65001 /optimize+ /target:winexe /out:saida\Cometa.exe /win32icon:cometa.ico /win32manifest:app.manifest $refs $fontes
 if ($LASTEXITCODE -ne 0) { throw "compilação falhou" }

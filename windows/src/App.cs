@@ -115,34 +115,86 @@ namespace Cometa
     class Tray : ApplicationContext
     {
         public readonly Hub Hub;
-        public PhoneForm Phone; public Radar Radar;
+        public Radar Radar;
+        /// Uma janelinha por aparelho conectado.
+        public readonly Dictionary<Session, PhoneForm> Windows = new Dictionary<Session, PhoneForm>();
+        readonly HashSet<Session> hidden = new HashSet<Session>();
         readonly NotifyIcon icon = new NotifyIcon();
-        bool hidden; Form asking; Pairing askingFor;
+        Form asking; Pairing askingFor;
 
         public Tray(Hub hub)
         {
             Hub = hub;
-            Phone = new PhoneForm(hub); Radar = new Radar(hub);
-            hub.Changed = Refresh;
+            Radar = new Radar(hub);
+            hub.Changed = Sync;
             hub.AskPair = Ask;
             hub.PairDone = (p, ok) => { if (askingFor == p && asking != null) asking.Close(); };
-            hub.Peek = () => { if (Phone.Big) Phone.Browser.Show(Phone.Browser.Files); };
             icon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             icon.Text = "Cometa"; icon.Visible = true;
             icon.ContextMenuStrip = new ContextMenuStrip();
             icon.ContextMenuStrip.Opening += (s, e) => { Menu_(); e.Cancel = false; };
             Menu_();
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Radar.Open(); };
-            SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Suspend && Hub.Link != null) Hub.Link.Close(); };
+            SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == PowerModes.Suspend) CloseLinks(); };
+        }
+        void CloseLinks() { foreach (var s in Hub.Sessions) if (s.Link != null) s.Link.Close(); }
+
+        /// Cria a janelinha de quem entrou e tira a de quem saiu.
+        void Sync()
+        {
+            foreach (var gone in Windows.Keys.Where(k => !Hub.Sessions.Contains(k)).ToList())
+            {
+                var f = Windows[gone]; Windows.Remove(gone); hidden.Remove(gone);
+                gone.Changed = () => { }; f.Hide(); f.BeginInvoke((Action)(() => f.Dispose()));
+            }
+            foreach (var session in Hub.Sessions.Where(x => !Windows.ContainsKey(x)).ToList())
+            {
+                var s = session; var f = new PhoneForm(s); Windows[s] = f;
+                var h = f.Handle;
+                s.Changed = () => Refresh(s);
+                s.Peek = () => { if (f.Big) f.Browser.Show(f.Browser.Files); };
+                s.Front = () => { hidden.Remove(s); Refresh(s); f.Activate(); };
+                if (s.Link != null) Refresh(s);
+            }
+        }
+        void Refresh(Session s)
+        {
+            PhoneForm f; if (!Windows.TryGetValue(s, out f)) return;
+            f.Refresh2();
+            if (hidden.Contains(s)) { f.Hide(); return; }
+            bool fresh = !f.Visible;
+            if (fresh) { f.Place(); f.Show(); }
+            if (s.Link != null) f.Connected();
+            if (fresh) Arrange(f);
         }
 
-        void Refresh()
+        /// Várias ao mesmo tempo: se a nova cair em cima de outra, todas vão para lado a lado.
+        void Arrange(PhoneForm added)
         {
-            Phone.Refresh2();
-            bool on = Hub.Link != null || Hub.Lost;
-            if (on && !hidden) { if (!Phone.Visible) { Phone.Place(); Phone.Show(); } if (Hub.Link != null) Phone.Connected(); }
-            else if (Phone.Visible) Phone.Hide();
-            if (!on) hidden = false;
+            var shown = Hub.Sessions.Where(x => Windows.ContainsKey(x) && Windows[x].Visible).Select(x => Windows[x]).ToList();
+            if (!shown.Any(o => o != added && o.Bounds.IntersectsWith(added.Bounds))) return;
+            var area = Screen.PrimaryScreen.WorkingArea;
+            // Primeiro tenta um lugar livre, sem mexer nas outras.
+            for (int y = area.Bottom - added.Height - 8; y >= area.Top; y -= 40)
+                for (int x = area.Right - added.Width - 8; x >= area.Left; x -= 40)
+                {
+                    var r = new Rectangle(x, y, added.Width, added.Height);
+                    if (shown.All(o => o == added || !o.Bounds.IntersectsWith(r))) { added.Location = r.Location; return; }
+                }
+            Tile(shown, area);
+        }
+        public void Tile(List<PhoneForm> shown, Rectangle area)
+        {
+            if (shown.Count == 0) return;
+            // Cada uma precisa de largura para mostrar os arquivos; em tela estreita, vão para duas fileiras.
+            int per = Math.Max(1, Math.Min(shown.Count, area.Width / (int)(420 * Radar.K))), rows = (shown.Count + per - 1) / per;
+            int cellW = area.Width / per, cellH = area.Height / rows;
+            for (int i = 0; i < shown.Count; i++)
+            {
+                var f = shown[i];
+                f.FitInside(cellW - 8, cellH - 8);
+                f.Location = new Point(area.Right - (i % per + 1) * cellW + (cellW - f.Width) / 2, area.Bottom - (i / per + 1) * cellH + (cellH - f.Height));
+            }
         }
 
         void Ask(Pairing p)
@@ -182,14 +234,16 @@ namespace Cometa
             {
                 var i = new ToolStripMenuItem(t); if (a != null) i.Click += (s, e) => a(); else i.Enabled = false; m.Add(i); return i;
             };
-            if (Hub.Phone != null)
+            foreach (var session in Hub.Sessions.ToList())
             {
-                add((Hub.Lost ? "Desconectado: " : "Conectado: ") + Hub.Phone.Name, null);
-                add((hidden ? "Mostrar " : "Esconder ") + Hub.TheDevice + (hidden ? " na tela" : " da tela"), () => { hidden = !hidden; Refresh(); });
-                add("Enviar arquivos…", Pick);
-                add("Fechar a janelinha", () => Hub.Disconnect());
+                var h = session; bool off = hidden.Contains(h);
+                var one = add((h.Lost ? "Desconectado: " : "Conectado: ") + h.Phone.Name, () => { });
+                one.DropDownItems.Add(off ? "Mostrar na tela" : "Esconder da tela", null, (s, e) => { if (off) hidden.Remove(h); else hidden.Add(h); Refresh(h); });
+                one.DropDownItems.Add("Enviar arquivos…", null, (s, e) => Pick(h));
+                one.DropDownItems.Add("Fechar a janelinha", null, (s, e) => h.Disconnect());
             }
-            else add("Nenhum celular conectado", null);
+            if (Hub.Sessions.Count == 0) add("Nenhum aparelho conectado", null);
+            if (Hub.Sessions.Count > 1) add("Organizar as janelinhas", () => Tile(Windows.Values.Where(f => f.Visible).ToList(), Screen.PrimaryScreen.WorkingArea));
             add("Dispositivos por perto", () => Radar.Open());
             add("Mostrar recebidos", () => Hub.ShowReceived());
             m.Add(new ToolStripSeparator());
@@ -203,7 +257,8 @@ namespace Cometa
                     sub.DropDownItems.Add("Esquecer " + p.Name, null, (s, e) =>
                     {
                         Hub.Store.Forget(p.Id);
-                        if (Hub.Phone != null && B.Same(Hub.Phone.Id, p.Id)) Hub.Disconnect();
+                        var linked = Hub.Find(p.Id);
+                        if (linked != null) linked.Disconnect();
                     });
                 }
             }
@@ -214,18 +269,26 @@ namespace Cometa
             add("Sair", Quit);
         }
 
-        void Pick()
+        void Pick(Session to)
         {
-            using (var o = new OpenFileDialog { Multiselect = true, Title = "Enviar para o celular" })
-                if (o.ShowDialog() == DialogResult.OK) Hub.Send(o.FileNames);
+            using (var o = new OpenFileDialog { Multiselect = true, Title = "Enviar para " + to.Phone.Name })
+                if (o.ShowDialog() == DialogResult.OK) to.Send(o.FileNames);
         }
 
         /// Arquivos que chegaram pelo botão direito ("Enviar para").
         public void FromShell(string[] paths)
         {
             if (paths.Length == 0) { Radar.Open(); return; }
-            if (Hub.Link != null) Hub.Send(paths);
-            else Say("Nenhum celular conectado", "Abra o Cometa no celular, na mesma rede Wi-Fi, e tente de novo.");
+            var on = Hub.Sessions.Where(x => x.Link != null).ToList();
+            if (on.Count == 1) on[0].Send(paths);
+            else if (on.Count > 1)
+            {
+                // Com vários conectados, a pessoa escolhe para qual vai.
+                var m = new ContextMenuStrip();
+                foreach (var session in on) { var h = session; m.Items.Add("Enviar para " + h.Phone.Name, null, (s, e) => h.Send(paths)); }
+                m.Show(Cursor.Position); m.Focus();
+            }
+            else Say("Nenhum aparelho conectado", "Abra o Cometa no outro aparelho, na mesma rede Wi-Fi, e tente de novo.");
         }
 
         void Say(string title, string text)
@@ -241,7 +304,7 @@ namespace Cometa
             updating = true;
             Updater.Check((version, reached) =>
             {
-                if (version != null && Hub.State != State.Busy)
+                if (version != null && !Hub.Sessions.Any(x => x.State == State.Busy))
                 {
                     var why = Updater.Apply(version);
                     Hub.Post(() =>
@@ -264,7 +327,8 @@ namespace Cometa
 
         void Quit()
         {
-            if (Hub.Link != null) Hub.Link.Close();
+            CloseLinks();
+            foreach (var t in new[] { Session.Passing, Path.Combine(Path.GetTempPath(), "Cometa-editar") }) try { Directory.Delete(t, true); } catch (Exception) { }
             if (Hub.Mdns != null) Hub.Mdns.Quit();
             icon.Visible = false;
             ExitThread();
