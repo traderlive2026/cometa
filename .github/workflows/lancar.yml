@@ -49,7 +49,8 @@ jobs:
         with: { name: android, path: "Cometa-*.apk", if-no-files-found: error }
   mac:
     needs: versao
-    if: needs.versao.outputs.nova == 'sim' || needs.versao.outputs.faltamac == 'sim'
+    # Parado até o app do Mac da 0.6.0 passar no teste; depois é só tirar o "false &&" e ele é anexado à versão.
+    if: false && (needs.versao.outputs.nova == 'sim' || needs.versao.outputs.faltamac == 'sim')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
