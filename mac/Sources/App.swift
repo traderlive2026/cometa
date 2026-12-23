@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard asking == nil else { p.answer(false); return }
         let a = NSAlert()
         a.messageText = "Autorizar \(p.peer.name)?"
-        a.informativeText = "Confira se o outro aparelho mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso os dois conectam sem perguntar. Outro computador autorizado vê a sua pasta Downloads."
+        a.informativeText = "Confira se o outro aparelho mostra este mesmo número:\n\n\(p.code.prefix(3)) \(p.code.suffix(3))\n\nDepois disso os dois conectam sem perguntar. Outro computador autorizado vê, muda e apaga os seus arquivos pessoais."
         a.addButton(withTitle: "É igual, autorizar"); a.addButton(withTitle: "Não autorizar")
         a.buttons[0].keyEquivalent = ""       // ninguém autoriza sem querer apertando Enter
         a.window.level = .floating

@@ -41,6 +41,7 @@ private final class Cell: NSCollectionViewItem {
     var picture: NSImage? { didSet { box.needsDisplay = true } }
     var open: () -> Void = {}
     var row = false
+    var named = false
     private lazy var box = CellView(self)
     override func loadView() { view = box }
     override var isSelected: Bool { didSet { box.needsDisplay = true } }
@@ -66,7 +67,16 @@ private final class CellView: NSView {
     override func draw(_ dirty: NSRect) {
         guard let e = cell.entry else { return }
         let on = cell.isSelected
-        if cell.row {
+        if cell.named {
+            if on { Look.gold.withAlphaComponent(0.25).setFill(); NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill() }
+            let tile = NSRect(x: bounds.midX - 38, y: 6, width: 76, height: 76)
+            NSColor(srgbRed: 0.2, green: 0.15, blue: 0.1, alpha: 1).setFill(); NSBezierPath(roundedRect: tile, xRadius: 10, yRadius: 10).fill()
+            if let p = cell.picture { fill(p, tile) }
+            else if e.dir { if let s = Look.symbol("folder.fill", 32, Look.gold) { paint(s, NSRect(x: tile.midX - s.size.width / 2, y: tile.midY - s.size.height / 2, width: s.size.width, height: s.size.height)) } }
+            else { paint(NSWorkspace.shared.icon(for: UTType(filenameExtension: (e.n as NSString).pathExtension) ?? .data), tile.insetBy(dx: 14, dy: 14)) }
+            put(e.n, 11, Look.text, NSRect(x: 3, y: 86, width: bounds.width - 6, height: 15), .center)
+            if !e.dir { put(ByteCountFormatter.string(fromByteCount: e.s ?? 0, countStyle: .file), 10, Look.soft, NSRect(x: 3, y: 102, width: bounds.width - 6, height: 14), .center) }
+        } else if cell.row {
             if on { Look.gold.withAlphaComponent(0.22).setFill(); NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill() }
             let ic = NSRect(x: 8, y: bounds.midY - 14, width: 28, height: 28)
             if let p = cell.picture { fill(p, ic) }
@@ -97,7 +107,7 @@ private final class CellView: NSView {
 }
 
 /// A Galeria e os Arquivos do celular. Arraste daqui para qualquer pasta do Mac, ou solte aqui.
-final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout, NSFilePromiseProviderDelegate {
+final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout, NSFilePromiseProviderDelegate, NSSearchFieldDelegate {
     private let hub: Hub
     private(set) var files = false
     private(set) var path = ""
@@ -105,12 +115,21 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     private var note = "" { didSet { needsDisplay = true } }
     private let grid = Grid(), scroll = NSScrollView(), flow = NSCollectionViewFlowLayout()
     private lazy var photosTab: Tap = Tap("Galeria", bare: true) { [weak self] in self?.show(files: false) }
-    private lazy var filesTab: Tap = Tap("Arquivos", bare: true) { [weak self] in guard let self else { return }; if self.files { self.path = "" }; self.show(files: true) }
+    private lazy var filesTab: Tap = Tap("Arquivos", bare: true) { [weak self] in guard let self else { return }; if self.files { self.path = ""; self.find.stringValue = "" }; self.show(files: true) }
     private lazy var back: Tap = Tap("‹ Voltar") { [weak self] in guard let self else { return }; self.enter((self.path as NSString).deletingLastPathComponent) }
     private lazy var stop: Tap = Tap("Cancelar") { [weak self] in self?.hub.cancel() }
     private let writes: OperationQueue = { let q = OperationQueue(); q.qualityOfService = .userInitiated; return q }()
     /// Pasta onde cai o que for solto aqui; nulo = Downloads do celular.
-    var dropFolder: String? { files && !path.isEmpty ? path : nil }
+    var dropFolder: String? { files && !path.isEmpty && query.isEmpty ? path : nil }
+    private var pc: Bool { hub.computer }
+    private let find = NSSearchField()
+    private var wait: Timer?
+    private var query: String { pc && files ? find.stringValue.trimmingCharacters(in: .whitespaces) : "" }
+    /// Só procura quando a pessoa para de digitar.
+    func controlTextDidChange(_ n: Notification) {
+        wait?.invalidate()
+        wait = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in self?.show(files: true) }
+    }
 
     init(_ h: Hub) {
         hub = h; super.init(frame: .zero)
@@ -121,7 +140,8 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
         grid.setDraggingSourceOperationMask(.copy, forLocal: false); grid.setDraggingSourceOperationMask([], forLocal: true)
         scroll.documentView = grid; scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.scrollerStyle = .overlay
         scroll.appearance = NSAppearance(named: .darkAqua)
-        for v in [photosTab, filesTab, back, stop, scroll] as [NSView] { addSubview(v) }
+        find.placeholderString = "Buscar em todas as pastas"; find.delegate = self; find.appearance = NSAppearance(named: .darkAqua); find.isHidden = true
+        for v in [photosTab, filesTab, back, stop, scroll, find] as [NSView] { addSubview(v) }
         stop.isHidden = true; back.isHidden = true
         cache.countLimit = 800
     }
@@ -134,8 +154,10 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
         // Os botões ficam sempre embaixo, como no app do celular.
         let tabs = bounds.height - 36
         photosTab.frame = NSRect(x: x + 4, y: tabs + 4, width: half, height: 28); filesTab.frame = NSRect(x: x + 4 + half, y: tabs + 4, width: half, height: 28)
-        back.frame = NSRect(x: 0, y: 34, width: 78, height: 24)
-        let top: CGFloat = files && !path.isEmpty ? 66 : 36
+        find.frame = NSRect(x: 0, y: 36, width: w, height: 26)
+        let extra: CGFloat = pc && files ? 32 : 0
+        back.frame = NSRect(x: 0, y: 34 + extra, width: 78, height: 24)
+        let top: CGFloat = (files && !path.isEmpty ? 66 : 36) + extra
         scroll.frame = NSRect(x: 0, y: top, width: w, height: max(0, bounds.height - top - 72))
         stop.frame = NSRect(x: w - 84, y: bounds.height - 66, width: 84, height: 24)
         flow.invalidateLayout()
@@ -144,9 +166,8 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
         let w = bounds.width
         Look.write(hub.phone?.name ?? "", 14, Look.text, .medium, in: NSRect(x: 34, y: 5, width: w - 68, height: 20))
         let p = NSBezierPath(roundedRect: NSRect(x: (w - min(w, 300)) / 2 + 0.5, y: bounds.height - 35.5, width: min(w, 300) - 1, height: 35), xRadius: 17.5, yRadius: 17.5)
-        if !hub.computer { Look.gold.withAlphaComponent(0.45).setStroke(); p.stroke() }
-        else if path.isEmpty { Look.write("Downloads", 13, Look.gold, .medium, in: NSRect(x: 0, y: bounds.height - 29, width: w, height: 18)) }
-        if files && !path.isEmpty { Look.write((path as NSString).lastPathComponent, 13, Look.gold, .medium, in: NSRect(x: 84, y: 37, width: w - 168, height: 18)) }
+        Look.gold.withAlphaComponent(0.45).setStroke(); p.stroke()
+        if files && !path.isEmpty { Look.write((path as NSString).lastPathComponent, 13, Look.gold, .medium, in: NSRect(x: 84, y: back.frame.minY + 3, width: w - 168, height: 18)) }
         if items.isEmpty { Look.write(note, 13, Look.soft, .regular, in: NSRect(x: 14, y: bounds.midY - 30, width: w - 28, height: 90)) }
         let y = bounds.height - 62
         switch hub.state {
@@ -164,8 +185,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     // MARK: Conteúdo
 
     func show(files f: Bool) {
-        let f = f || hub.computer
-        photosTab.isHidden = hub.computer; filesTab.isHidden = hub.computer
+        find.isHidden = !(pc && f)
         files = f; photosTab.full = !f; filesTab.full = f; back.isHidden = !f || path.isEmpty
         flow.minimumLineSpacing = f ? 0 : 2; flow.minimumInteritemSpacing = f ? 0 : 2
         items = []; more = -1; turn += 1; busy = false; waiting = []
@@ -173,18 +193,22 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
         load(0)
     }
     /// Outro aparelho: volta para a primeira pasta.
-    func reset() { path = "" }
+    func reset() { path = ""; find.stringValue = "" }
     private static let gone = "Desconectado.\nOs três pontinhos têm as opções."
     /// Sem conexão a lista fica vazia, com o aviso, até reconectar ou fechar.
     func off() { if !items.isEmpty || note != Self.gone { clear(); back.isHidden = true; note = Self.gone } }
-    func enter(_ p: String) { path = p; show(files: true) }
-    func clear() { turn += 1; items = []; more = -1; path = ""; waiting = []; cache.removeAllObjects(); grid.reloadData() }
+    func enter(_ p: String) { find.stringValue = ""; path = p; show(files: true) }
+    func clear() { wait?.invalidate(); find.stringValue = ""; find.isHidden = true; turn += 1; items = []; more = -1; path = ""; waiting = []; cache.removeAllObjects(); grid.reloadData() }
 
     private func load(_ from: Int) {
         guard !busy else { return }
         busy = true; let mine = turn
         if from == 0 { note = "Abrindo…" }
-        hub.ask(files ? 1 : 2, files ? ["p": path, "o": from] : ["o": from]) { [weak self] s, d in
+        var op: UInt8 = files ? 1 : 2, q: [String: Any] = files ? ["p": path, "o": from] : ["o": from]
+        // No computador, a galeria e a busca olham todas as pastas.
+        let searching = pc && (!files || !query.isEmpty)
+        if searching { op = 7; q = ["q": query]; if !files { q["m"] = 1 }; if !query.isEmpty { note = "Procurando…" } }
+        hub.ask(op, q) { [weak self] s, d in
             guard let self, self.turn == mine else { return }
             self.busy = false
             guard s == 0, let g = try? JSONDecoder().decode(Page.self, from: d) else {
@@ -192,8 +216,8 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
                 return
             }
             var e = g.e
-            if self.files { for i in e.indices { e[i].p = self.path.isEmpty ? e[i].n : self.path + "/" + e[i].n } }
-            self.note = e.isEmpty && from == 0 ? "Nada por aqui." : ""
+            if self.files && !searching { for i in e.indices { e[i].p = self.path.isEmpty ? e[i].n : self.path + "/" + e[i].n } }
+            self.note = e.isEmpty && from == 0 ? (searching && self.files ? "Nada encontrado." : "Nada por aqui.") : ""
             self.more = g.o; let at = self.items.count; self.items += e
             if at == 0 { self.grid.reloadData() }
             else { self.grid.insertItems(at: Set((at..<self.items.count).map { IndexPath(item: $0, section: 0) })) }
@@ -203,7 +227,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     func collectionView(_ v: NSCollectionView, numberOfItemsInSection s: Int) -> Int { items.count }
     func collectionView(_ v: NSCollectionView, itemForRepresentedObjectAt i: IndexPath) -> NSCollectionViewItem {
         let c = v.makeItem(withIdentifier: Cell.id, for: i) as! Cell, e = items[i.item]
-        c.row = files; c.entry = e; c.picture = nil
+        c.row = files && !pc; c.named = pc; c.entry = e; c.picture = nil
         c.open = { [weak self] in if e.dir { self?.enter(e.path) } else { self?.hub.fetch([e.path]) } }
         thumb(e) { [weak c] m in if c?.entry?.path == e.path { c?.picture = m } }
         return c
@@ -213,6 +237,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     }
     func collectionView(_ v: NSCollectionView, layout l: NSCollectionViewLayout, sizeForItemAt i: IndexPath) -> NSSize {
         let w = max(60, scroll.contentSize.width)
+        if pc { let n = max(2, (w / 122).rounded(.down)); return NSSize(width: ((w - (n - 1) * 2) / n).rounded(.down), height: 118) }
         if files { return NSSize(width: w, height: 40) }
         let n = max(3, (w / 125).rounded(.down)), s = ((w - (n - 1) * 2) / n).rounded(.down)
         return NSSize(width: s, height: s)
@@ -226,14 +251,14 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
     private static let pictures: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "mp4", "mov", "mkv", "webm", "3gp"]
     private func thumb(_ e: Entry, _ done: @escaping (NSImage) -> Void) {
         if let m = cache.object(forKey: e.path as NSString) { done(m); return }
-        guard !files || (!e.dir && Self.pictures.contains((e.n as NSString).pathExtension.lowercased())) else { return }
+        guard (!files && !pc) || (!e.dir && Self.pictures.contains((e.n as NSString).pathExtension.lowercased())) else { return }
         waiting.append((e, done)); if waiting.count > 120 { waiting.removeFirst() }
         pump()
     }
     private func pump() {
         while flying < 6, let (e, done) = waiting.popLast() {
             flying += 1
-            hub.ask(3, ["p": e.path, "i": e.i ?? 0, "m": e.v == nil ? 0 : 1, "z": files ? 96 : 256]) { [weak self] s, d in
+            hub.ask(3, ["p": e.path, "i": e.i ?? 0, "m": e.v == nil ? 0 : 1, "z": files && !pc ? 96 : 256]) { [weak self] s, d in
                 guard let self else { return }
                 self.flying -= 1
                 if s == 0, let m = NSImage(data: d) { self.cache.setObject(m, forKey: e.path as NSString); done(m) }

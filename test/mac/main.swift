@@ -80,7 +80,7 @@ MainActor.assumeIsolated {
         try! fm.createSymbolicLink(at: shared.appendingPathComponent("atalho"), withDestinationURL: temp)
         try! fm.copyItem(at: out.appendingPathComponent("puxada.jpg"), to: shared.appendingPathComponent("praia.jpg"))
         let o = Hub(store: Store(folder: temp.appendingPathComponent("loja"))); other = o
-        o.askPair = { p in p.answer(true) }; o.downloads = shared; hub.downloads = mine; o.start()
+        o.askPair = { p in p.answer(true) }; o.downloads = shared; o.personal = shared; hub.downloads = mine; hub.personal = mine; o.start()
         let search = Search(me: hub.store.me)
         var near: Nearby?
         search.changed = { l in if near == nil, let d = l.first(where: { $0.id == o.store.me }) { near = d } }
@@ -95,13 +95,17 @@ MainActor.assumeIsolated {
         }
         at(10) {
             check("ligou no computador", hub.link != nil && hub.computer && o.link != nil)
-            check("janelinha grande na tela", panel.isVisible && panel.phone.big)
-            shot("12-computador")
+            check("janela do computador na tela", panel.isVisible && panel.phone.big)
+            shot("12a-galeria-pc"); panel.phone.browser.show(files: true)
+            hub.ask(7, ["q": "dentro"]) { s, d in
+                let e = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["e"] as? [[String: Any]] ?? []
+                check("a busca acha dentro das pastas", s == 0 && e.compactMap { $0["p"] as? String } == ["Fotos/dentro.txt"])
+            }
             hub.ask(1, ["p": "", "o": 0]) { s, d in
                 let e = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["e"] as? [[String: Any]] ?? []
                 let names = e.compactMap { $0["n"] as? String }
                 print("lista:", names)
-                check("só a pasta Downloads, sem ocultos nem atalhos", s == 0 && names == ["Fotos", "praia.jpg", "relatorio de dezembro.txt"])
+                check("as pastas do outro, sem ocultos nem atalhos", s == 0 && names == ["Fotos", "praia.jpg", "relatorio de dezembro.txt"])
             }
             hub.ask(1, ["p": "..", "o": 0]) { s, _ in check("não lista acima da pasta", s == 2) }
             hub.ask(1, ["p": "atalho", "o": 0]) { s, _ in check("não segue atalho", s == 2) }
@@ -115,14 +119,8 @@ MainActor.assumeIsolated {
             check("soltar na subpasta grava nela", fm.fileExists(atPath: shared.appendingPathComponent("Fotos/puxada.jpg").path))
             shot("13-subpasta"); o.disconnect()
         }
-        at(18) {
-            check("caiu e a janelinha fica", panel.isVisible && hub.lost && hub.link == nil)
-            check("oferece reconectar", hub.canReconnect)
-            shot("14-desconectado"); print("menu:", panel.phone.menu(for: NSEvent())?.items.map(\.title) ?? []); print("info:", hub.connectedInfo())
-            hub.reconnect()
-        }
-        at(22) { check("reconectou", hub.link != nil && !hub.lost && panel.phone.big); panel.toggle(); shot("15-computador-pequeno"); hub.disconnect() }
-        at(23) { check("fechar tira a janelinha", !panel.isVisible && hub.link == nil && !hub.lost); finish() }
+        at(17) { shot("12-computador"); check("logo que cai a janela ainda está lá", panel.isVisible) }
+        at(21) { check("o outro fechou: a janela some sozinha", !panel.isVisible && hub.link == nil && !hub.lost); finish() }
     }
     func finish() { other?.disconnect(); print("FIM"); exit(0) }
     wait(); app.run()

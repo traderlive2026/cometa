@@ -47,6 +47,8 @@ final class Hub {
     var peek: () -> Void = {}
     /// Onde caem os arquivos e o que outro computador pode ver.
     var downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    /// O que outro computador autorizado pode ver daqui.
+    var personal = FileManager.default.homeDirectoryForCurrentUser
     /// A conexão caiu, mas a janelinha continua na tela até a pessoa fechar.
     private(set) var lost = false
     /// Muda a cada conexão nova, para a tela saber quando abrir.
@@ -119,16 +121,16 @@ final class Hub {
         }
         if !mine { last = nil }
         link = k; phone = p; outgoing = mine; lost = false; session += 1; received = []
-        let folder = downloads
+        let folder = downloads, home = personal
         var targets: [FileTarget] = []           // só a thread de leitura mexe
         let pulls = Pulls(); self.pulls = pulls
         k.poked = { [weak self, weak k] in DispatchQueue.main.async { if let self, self.link === k { self.peek() } } }
-        // Só outro computador vê a pasta Downloads; um celular nunca.
-        if isComputer { k.answer = { [weak k] op, body in Share.answer(folder, op, body) { k?.send($0) } } }
+        // Só outro computador vê as pastas pessoais; um celular nunca.
+        if isComputer { k.answer = { [weak k] op, body in Share.answer(home, op, body) { k?.send($0) } } }
         k.create = { n, _, tag in
             // "=" na frente: é a volta de um arquivo editado lá, e toma o lugar do antigo.
             if let tag, isComputer, tag.hasPrefix("/") || tag.hasPrefix("=/") {
-                let t = try FileTarget(folder: Share.resolve(folder, String(tag.drop { $0 == "=" })), name: n, replace: tag.hasPrefix("=")); targets.append(t); return t
+                let t = try FileTarget(folder: Share.resolve(home, String(tag.drop { $0 == "=" })), name: n, replace: tag.hasPrefix("=")); targets.append(t); return t
             }
             if let tag { return try pulls.target(tag, n) }
             let t = try FileTarget(folder: folder, name: n); targets.append(t); return t
@@ -146,7 +148,13 @@ final class Hub {
         }
         k.closed = { [weak self, weak k] in
             pulls.failAll()
-            DispatchQueue.main.async { if let self, self.link === k { self.link = nil; self.lost = true; self.state = .idle } }
+            DispatchQueue.main.async {
+                guard let self, self.link === k else { return }
+                self.link = nil; self.lost = true; self.state = .idle
+                // O outro fechou o Cometa ou a rede caiu: depois de 3 segundos sem voltar, a janela sai.
+                let turn = self.session
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if self.session == turn && self.lost && self.link == nil { self.disconnect() } }
+            }
         }
         k.start(); state = .idle
     }

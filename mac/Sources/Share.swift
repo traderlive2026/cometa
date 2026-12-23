@@ -1,17 +1,18 @@
 import AppKit
 import ImageIO
 
-/// O que outro computador autorizado pode ver daqui: só a pasta Downloads, e nada fora dela.
+/// O que outro computador autorizado pode ver daqui: as pastas pessoais, sem as ocultas nem a do sistema.
 enum Share {
     private static func isLink(_ u: URL) -> Bool { (try? u.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink ?? false }
 
     /// O caminho vem da rede: cada pedaço precisa ser um nome simples, e atalhos não são seguidos.
     static func resolve(_ root: URL, _ path: String) throws -> URL {
         var u = root
-        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+        for (n, part) in path.split(separator: "/", omittingEmptySubsequences: true).enumerated() {
+            if n == 0 && ["library", "appdata"].contains(part.lowercased()) { throw WireError.invalid }
             if part.hasPrefix(".") || part.contains("\0") { throw WireError.invalid }
             u.appendPathComponent(String(part))
-            if isLink(u) { throw WireError.invalid }
+            if isLink(u) || (try? u.resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true { throw WireError.invalid }
         }
         return u
     }
@@ -27,15 +28,51 @@ enum Share {
             case 6:
                 try rename(root, q["p"] as? String ?? "", q["n"] as? String ?? "")
                 return (0, Data("{}".utf8))
+            case 7: return (0, try JSONSerialization.data(withJSONObject: search(root, q["q"] as? String ?? "", q["m"] != nil)))
             default: return (2, Data())
             }
         } catch { return (2, Data()) }
     }
 
+    private static let main: Set<String> = ["desktop", "documents", "downloads", "pictures", "music", "videos", "movies"]
+    private static let media: Set<String> = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "mp4", "mov", "mkv", "webm", "avi", "3gp"]
+    /// Procura em todas as pastas pessoais, pelo nome; [onlyMedia]: só fotos e vídeos. Para em 4 segundos.
+    private static func search(_ root: URL, _ text: String, _ onlyMedia: Bool) -> [String: Any] {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]
+        let words = text.split(separator: " ").map(String.init), start = Date()
+        var next = [""], at = 0, found: [(name: String, path: String, dir: Bool, size: Int, time: Int)] = []
+        while at < next.count && found.count < 3000 && Date().timeIntervalSince(start) < 4 {
+            let rel = next[at]; at += 1
+            guard let dir = try? resolve(root, rel), let inside = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { continue }
+            for u in inside {
+                let name = u.lastPathComponent
+                guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { continue }
+                if rel.isEmpty && ["library", "appdata"].contains(name.lowercased()) { continue }
+                let path = rel.isEmpty ? name : rel + "/" + name, isDir = v.isDirectory == true
+                if isDir && v.isPackage != true && name != "node_modules" { next.append(path) }
+                let match = onlyMedia ? !isDir && media.contains(u.pathExtension.lowercased())
+                    : words.allSatisfy { name.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+                if match { found.append((name, path, isDir, v.fileSize ?? 0, Int(v.contentModificationDate?.timeIntervalSince1970 ?? 0))) }
+            }
+        }
+        found.sort { $0.time > $1.time }
+        var e: [[String: Any]] = [], size = 0
+        for f in found {
+            if e.count >= 300 || size >= 150_000 { break }
+            var one: [String: Any] = ["n": f.name, "p": f.path, "t": f.time]
+            if f.dir { one["d"] = 1 } else { one["s"] = f.size }
+            e.append(one); size += f.name.utf8.count + f.path.utf8.count + 60
+        }
+        return ["e": e, "o": -1]
+    }
+
     /// Um item que existe dentro da pasta, nunca a própria pasta.
     private static func item(_ root: URL, _ path: String) throws -> URL {
         let u = try resolve(root, path)
-        if u.path == root.path || !FileManager.default.fileExists(atPath: u.path) { throw WireError.invalid }
+        var isDir: ObjCBool = false
+        if u.path == root.path || !FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) { throw WireError.invalid }
+        // As pastas principais não se apagam nem se renomeiam.
+        if isDir.boolValue && u.deletingLastPathComponent().path == root.path && main.contains(u.lastPathComponent.lowercased()) { throw WireError.invalid }
         return u
     }
     private static func delete(_ root: URL, _ paths: [String]) -> [String: Any] {

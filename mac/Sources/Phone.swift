@@ -26,7 +26,7 @@ final class PhoneView: NSView {
     var big = false { didSet {
         guard big != oldValue else { return }
         browser.isHidden = !big
-        if big { browser.show(files: browser.files || hub.computer) } else { browser.clear() }
+        if big { browser.show(files: browser.files) } else { browser.clear() }
         needsLayout = true; needsDisplay = true
     } }
     /// Abre o radar; quem liga é o app.
@@ -40,6 +40,7 @@ final class PhoneView: NSView {
     private var hot = false { didSet { if hot != oldValue { needsDisplay = true } } }
     /// TV e computador: deitados.
     var tv: Bool { hub.phoneKind == "tv" || hub.computer }
+    var computer: Bool { hub.computer }
     /// A TV deixa um espaço embaixo para os pés.
     private var body: NSRect { var r = bounds.insetBy(dx: 14, dy: 14); if tv { r.size.height -= 10 }; return r }
 
@@ -55,12 +56,19 @@ final class PhoneView: NSView {
 
     override func layout() {
         super.layout()
-        browser.frame = bounds.insetBy(dx: 28, dy: 24)
-        if tv { browser.frame.size.height -= 10 }
-        dots.frame = NSRect(x: bounds.width - 58, y: 24, width: 30, height: 22)
+        browser.frame = hub.computer ? bounds.insetBy(dx: 16, dy: 12) : bounds.insetBy(dx: 28, dy: 24)
+        if tv && !hub.computer { browser.frame.size.height -= 10 }
+        dots.frame = NSRect(x: bounds.width - (hub.computer ? 46 : 58), y: hub.computer ? 13 : 24, width: 30, height: 22)
     }
 
     override func draw(_ dirty: NSRect) {
+        // Outro computador: só a tela, com cantos redondos e um aro dourado.
+        if hub.computer {
+            let s = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 26, yRadius: 26)
+            Look.dark.setFill(); s.fill()
+            s.lineWidth = hot ? 3 : 1.4; Look.gold.withAlphaComponent(hot ? 1 : 0.7).setStroke(); s.stroke()
+            setAccessibilityLabel("computador \(hub.phone?.name ?? "")"); return
+        }
         let body = self.body, round: CGFloat = tv ? 6 : 28, shape = NSBezierPath(roundedRect: body, xRadius: round, yRadius: round)
         // TV: moldura fina por dentro e dois pés.
         func frame() {
@@ -149,6 +157,10 @@ final class PhoneView: NSView {
     override func mouseDragged(with e: NSEvent) {
         guard let (c, f, m) = pulling, let w = window as? PhonePanel else { return }
         let n = NSEvent.mouseLocation, dx = (n.x - m.x) * (c.left ? -1 : 1), dy = (n.y - m.y) * (c.top ? 1 : -1)
+        if hub.computer {
+            let nw = max(360, f.width + dx), nh = max(300, f.height + dy)
+            w.setFrame(NSRect(x: c.left ? f.maxX - nw : f.minX, y: c.top ? f.minY : f.maxY - nh, width: nw, height: nh), display: true); return
+        }
         w.size(max(f.height + dy, (f.width + dx) / w.ratio), from: f, keepRight: c.left, keepTop: !c.top)
     }
     override func mouseUp(with e: NSEvent) { if pulling != nil { pulling = nil; (window as? PhonePanel)?.settle() } }
@@ -177,7 +189,7 @@ final class PhoneView: NSView {
         func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; m.addItem(i) }
         if case .busy = hub.state { add("Cancelar envio", #selector(cancel)) }
         if hub.canReconnect { add("Reconectar", #selector(again)) }
-        add(big ? "Deixar pequeno" : hub.computer ? "Abrir a pasta Downloads" : "Ver fotos e arquivos", #selector(grow))
+        if !hub.computer { add(big ? "Deixar pequeno" : "Ver fotos e arquivos", #selector(grow)) }
         add("Mostrar dispositivos encontrados", #selector(found))
         add("Mostrar recebidos", #selector(show)); add("Informações do aparelho", #selector(about))
         m.addItem(.separator()); add("Fechar", #selector(leave))
@@ -200,7 +212,7 @@ final class PhoneView: NSView {
         session = hub.session
         if hub.computer {
             browser.reset()
-            if big { browser.show(files: true) } else { (window as? PhonePanel)?.toggle(focus: false) }
+            browser.show(files: false)
         } else if big { browser.show(files: browser.files) }
     }
 }
@@ -212,10 +224,10 @@ final class PhonePanel: NSPanel {
     var ratio: CGFloat { small.width / small.height }
     var line: CGFloat { phone.tv ? 340 : 430 }
     private var saved: String { phone.tv ? "alturaTV" : "altura" }
-    private var wasTV = false
+    private var wasTV = false, wasPC = false
 
     /// Trocou o tipo de aparelho: a janela muda de formato.
-    func adapt() { if isVisible && wasTV != phone.tv { place() } }
+    func adapt() { if isVisible && (wasTV != phone.tv || wasPC != phone.computer) { place() } }
     init(_ hub: Hub) {
         let size = NSRect(x: 0, y: 0, width: 178, height: 306)
         phone = PhoneView(hub, size)
@@ -238,6 +250,7 @@ final class PhonePanel: NSPanel {
     }
     /// Soltou no meio do caminho: volta ao pequeno. Grande: lembra o tamanho.
     func settle() {
+        if phone.computer { UserDefaults.standard.set(NSStringFromSize(frame.size), forKey: "janelaPC"); moved(); return }
         if frame.height < line { fit(small.height); moved() } else { UserDefaults.standard.set(Double(frame.height), forKey: saved) }
     }
     private func fit(_ h: CGFloat) {
@@ -245,15 +258,31 @@ final class PhonePanel: NSPanel {
         size(h, from: frame, keepRight: frame.midX > s.midX, keepTop: frame.midY > s.midY, animate: isVisible)
     }
     func toggle(focus: Bool = true) {
+        if phone.computer { if focus { makeKeyAndOrderFront(nil) }; return }
         if phone.big { fit(small.height); moved() }
         else { let h = UserDefaults.standard.double(forKey: saved); fit(h >= line ? h : phone.tv ? 480 : 640); if focus { makeKeyAndOrderFront(nil) } }
     }
 
     private var placing = false
-    @objc private func moved() { phone.needsDisplay = true; if !placing && isVisible && !phone.big { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugar") } }
+    @objc private func moved() { phone.needsDisplay = true; if !placing && isVisible && phone.computer { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugarPC") }
+        else if !placing && isVisible && !phone.big { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: "lugar") } }
+    /// Outro computador: uma janela só, do tamanho que a pessoa deixar, onde ela puser.
+    private func placeComputer() {
+        let s = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero, d = UserDefaults.standard
+        var z = d.string(forKey: "janelaPC").map { NSSizeFromString($0) } ?? NSSize(width: 760, height: 520)
+        z = NSSize(width: min(max(z.width, 360), s.width), height: min(max(z.height, 300), s.height))
+        var r = NSRect(x: s.midX - z.width / 2, y: s.midY - z.height / 2, width: z.width, height: z.height)
+        if let t = d.string(forKey: "lugarPC") {
+            let q = NSRect(origin: NSPointFromString(t), size: z)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersection(q).width > 90 && $0.visibleFrame.intersection(q).height > 90 }) { r = q }
+        }
+        phone.big = true; setFrame(r, display: true); phone.needsLayout = true; phone.needsDisplay = true
+    }
     func place() {
         placing = true; defer { placing = false }
-        wasTV = phone.tv; phone.big = false; setContentSize(small)
+        wasTV = phone.tv; wasPC = phone.computer
+        if phone.computer { placeComputer(); return }
+        phone.big = false; setContentSize(small)
         let s = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         var o = NSPoint(x: s.maxX - frame.width - 8, y: s.minY + 8)
         if let t = UserDefaults.standard.string(forKey: "lugar") {
