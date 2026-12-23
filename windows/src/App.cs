@@ -184,7 +184,7 @@ namespace Cometa
             if (Hub.Phone != null)
             {
                 add("Conectado: " + Hub.Phone.Name, null);
-                add(hidden ? "Mostrar o celular na tela" : "Esconder o celular da tela", () => { hidden = !hidden; Refresh(); });
+                add((hidden ? "Mostrar " : "Esconder ") + Hub.TheDevice + (hidden ? " na tela" : " da tela"), () => { hidden = !hidden; Refresh(); });
                 add("Enviar arquivos…", Pick);
                 add("Desconectar", () => Hub.Disconnect());
             }

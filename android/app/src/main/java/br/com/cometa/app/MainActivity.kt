@@ -63,6 +63,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Updater.onTv = tv
         if (!tv) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (b == null) Hub.manual = false
         rings = Rings(this)
@@ -182,7 +183,7 @@ class MainActivity : Activity() {
                 if (peer != null && f == null) {
                     // Quem pediu conecta em seguida; aqui basta lembrar dele.
                     val k = found.firstOrNull { it.hex == peer.id.hex() }
-                    Store.save(this, Mac(peer, pairFrom, k?.port ?: 47800, k?.kind ?: "cel")); shortcuts()
+                    Store.save(this, Mac(peer, pairFrom, k?.port ?: 47800, k?.kind ?: Net.guessKind(peer.name))); shortcuts()
                 } else if (peer != null && f != null && peer.id.hex() == f.hex) {
                     Store.save(this, Mac(peer, f.host.hostAddress, f.port, f.kind)); Store.last(this, f.hex)
                     shortcuts(); Hub.connect(this, f.hex, f)
@@ -273,14 +274,13 @@ class MainActivity : Activity() {
                 if (done) say(Hub.note!!, Hub.detail)
                 else if (Hub.wantFiles) {
                     say("Mostrar fotos e arquivos no computador?", "Só enquanto estiver conectado. Você libera uma vez.")
-                    add("Liberar", true) { Browse.request(this) }; add("Agora não", false) { Hub.wantFiles = false; Hub.tell() }
+                    add("Liberar", true) { allow() }; add("Agora não", false) { Hub.wantFiles = false; Hub.tell() }
                 } else say("", "")
                 // O aviso de que deu certo some sozinho; problema fica até a pessoa ver.
                 if (done && Hub.good) Hub.note.let { n -> Hub.main.postDelayed({ if (Hub.note === n) { Hub.note = null; Hub.tell() } }, 6000) }
                 val off = { Hub.manual = true; Hub.note = null; Hub.stop() }
                 // No controle remoto, dois botões separados: só o escolhido fica dourado.
                 val row = if (tv) LinearLayout(this).apply {
-                    clipChildren = false
                     addView(pill("Arquivos", false) { tvFiles() }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
                     addView(pill("Desligar", false) { off() }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(8) })
                 } else split("Desligar", { off() }, "Arquivos") { pick() }
@@ -301,7 +301,9 @@ class MainActivity : Activity() {
         core.contentDescription = null
         if (tv) { val l = buttons.getChildAt(buttons.childCount - 1)
             for (i in 0 until buttons.childCount) (buttons.getChildAt(i) as? LinearLayout)?.let { b -> for (k in 0 until b.childCount) glow(b.getChildAt(k)) } ?: glow(buttons.getChildAt(i))
-            (devices.getChildAt(0) ?: l)?.let { v -> v.post { v.requestFocus() } } }
+            // Com um pedido de permissão na tela, o controle já começa em "Liberar".
+            val first = if (state == "ligado" && Hub.wantFiles && !done) buttons.getChildAt(0) else null
+            (first ?: devices.getChildAt(0) ?: l)?.let { v -> v.post { v.requestFocus() } } }
     }
 
     /** Coloca os aparelhos em volta, no anel do meio. */
@@ -334,7 +336,10 @@ class MainActivity : Activity() {
                 cornerRadius = dp(28f); setColor(if (on) GOLD else DARK); setStroke(dp(1), (GOLD and 0xFFFFFF) or 0x73000000)
             }
         }
-        v.setOnFocusChangeListener { x, on -> x.animate().scaleX(if (on) 1.08f else 1f).scaleY(if (on) 1.08f else 1f).setDuration(120).start(); paint(on) }
+        v.setOnFocusChangeListener { x, on ->
+            val grow = if (on && x !is android.widget.Button) 1.08f else 1f
+            x.animate().scaleX(grow).scaleY(grow).setDuration(120).start(); paint(on)
+        }
         paint(v.isFocused)
     }
 
@@ -369,6 +374,24 @@ class MainActivity : Activity() {
         d.show()
     }
 
+    private var asked = false
+    private fun allow() {
+        // O pacote comum numa TV troca para o de TV, onde a permissão fica gravada.
+        if (tv && !BuildConfig.TV && Build.VERSION.SDK_INT >= 30) {
+            AlertDialog.Builder(this).setTitle("Versão para TV").setMessage("Nesta TV a permissão só fica gravada na versão do Cometa para TV. Instalar agora?")
+                .setNegativeButton("Agora não", null).setPositiveButton("Instalar") { _, _ ->
+                    android.widget.Toast.makeText(this, "Procurando a versão para TV…", android.widget.Toast.LENGTH_LONG).show()
+                    Updater.check { r, _ ->
+                        if (r == null) android.widget.Toast.makeText(this, "Não consegui baixar. Verifique a internet.", android.widget.Toast.LENGTH_LONG).show()
+                        else if (canUpdate()) Updater.install(this, r) { m -> if (m.isNotEmpty()) android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                }.show()
+            return
+        }
+        if (Browse.allowed(this)) { android.widget.Toast.makeText(this, "Acesso aos arquivos já liberado.", android.widget.Toast.LENGTH_SHORT).show(); return }
+        asked = true; Browse.request(this)
+    }
+
     // Seletor do próprio Android: rápido e sem pedir acesso a todas as fotos.
     private fun pick() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -376,7 +399,12 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) {
-        if (code == 3 && Hub.wantFiles && Browse.allowed(this)) { Hub.wantFiles = false; Hub.poke(); Hub.tell() }
+        if (code != 3) return
+        if (Browse.allowed(this)) { Hub.wantFiles = false; Hub.poke(); Hub.tell() }
+        // Recusado "para sempre": o Android nem mostra a pergunta, então leva aos ajustes do app.
+        else if (asked && r.isNotEmpty() && !shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        asked = false
     }
 
     @Deprecated("API clássica, sem bibliotecas extras")
@@ -418,7 +446,7 @@ class MainActivity : Activity() {
                 }
                 shown = ""; render()
             } } } else if (it.itemId == 104) search()
-            else if (it.itemId == 103) Browse.request(this@MainActivity)
+            else if (it.itemId == 103) allow()
             else if (it.itemId == 102) AlertDialog.Builder(this@MainActivity).setTitle("Velocidade")
                 .setMessage(Net.wifi(this@MainActivity) + "\n\n" + Hub.report.ifEmpty { "Envie um arquivo grande e volte aqui." })
                 .setPositiveButton("Fechar", null).show()

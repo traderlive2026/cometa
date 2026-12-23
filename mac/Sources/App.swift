@@ -76,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let p = hub.phone {
             add("Conectado: \(p.name)", nil)
-            add(hidden ? "Mostrar o celular na tela" : "Esconder o celular da tela", #selector(toggle))
+            add(hidden ? "Mostrar \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) na tela" : "Esconder \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) da tela", #selector(toggle))
             add("Desconectar", #selector(leave))
         } else { add("Nenhum celular conectado", nil) }
         add("Dispositivos por perto", #selector(nearby))

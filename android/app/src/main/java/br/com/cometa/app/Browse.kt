@@ -29,11 +29,12 @@ object Browse {
     /** Pasta do último recebimento, quando o Mac escolheu uma. */
     @Volatile var into: String? = null
 
-    fun allowed(c: Context) = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+    private fun allFiles() = Build.VERSION.SDK_INT >= 30 && !BuildConfig.TV
+    fun allowed(c: Context) = if (allFiles()) Environment.isExternalStorageManager()
         else c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     fun request(a: Activity) {
-        if (Build.VERSION.SDK_INT < 30) { a.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 3); return }
+        if (!allFiles()) { a.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 3); return }
         runCatching { a.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + a.packageName))) }
             .onFailure { runCatching { a.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
     }

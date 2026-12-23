@@ -93,9 +93,9 @@ class LinkService : Service() {
         drop(); target = hex; tries = 0; pending = ArrayList()
         val old = Store.macs(this).firstOrNull { it.hex == hex }
         val l = inc.make(Files.sink(this), Ev(gen))
-        Store.save(this, Mac(inc.peer, host, old?.port ?: 47800, old?.kind ?: "cel")); Store.last(this, hex)
+        Store.save(this, Mac(inc.peer, host, old?.port ?: 47800, old?.kind ?: Net.guessKind(inc.peer.name))); Store.last(this, hex)
         Hub.note = null; Hub.manual = false
-        link = l; Hub.mac = inc.peer.name; Hub.hex = hex; Hub.kind = old?.kind ?: "cel"; Hub.phase = Phase.ON
+        link = l; Hub.mac = inc.peer.name; Hub.hex = hex; Hub.kind = old?.kind ?: Net.guessKind(inc.peer.name); Hub.phase = Phase.ON
         l.start(); if (keep.isNotEmpty()) l.send(keep)
         Hub.tell(); refresh()
     }
@@ -115,7 +115,7 @@ class LinkService : Service() {
                 if (dead || g != gen || link?.open == true) { l?.let { k -> Thread { k.close() }.start() }; return@post }
                 if (l == null) {
                     Hub.phase = Phase.OFF
-                    if (denied) { Store.forget(this, m.hex); off("${m.peer.name} não reconhece este celular", "Autorize de novo.") }
+                    if (denied) { Store.forget(this, m.hex); off("${m.peer.name} não reconhece este aparelho", "Autorize de novo.") }
                     else if (tries in 1..3) retry()
                     else off("${m.peer.name} não respondeu", "Abra o Cometa nele, no mesmo Wi-Fi.")
                     return@post

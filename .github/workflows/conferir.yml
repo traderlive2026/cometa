@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   mac:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -66,3 +66,29 @@ jobs:
           cp /tmp/saida.txt /c/r/
           cd /c/r && git init -q && git checkout -q -b imagens-windows && git add -A && git -c user.name=teste -c user.email=teste@users.noreply.github.com commit -qm teste
           git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" imagens-windows
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: |
+          cd android && for i in 1 2 3 4 5; do ./gradlew -q assembleMobileDebug assembleTvDebug && break; sleep 60; done
+          cd ../test/jvm && for i in 1 2 3 4 5; do ../../android/gradlew -q -p . installDist && break; sleep 30; done
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          script: CP="$(ls test/jvm/build/install/teste/lib/*.jar | tr '\n' ':')" python3 test/tv/teste.py android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk android/app/build/outputs/apk/tv/debug/app-tv-debug.apk > saida-tv.txt 2>&1 || true
+      - if: always()
+        run: |
+          mkdir -p /tmp/tv; cp saida-tv.txt /tmp/tv/ || true; cd /tmp/tv
+          git init -q && git checkout -q -b imagens-tv && git add -A && git -c user.name=teste -c user.email=teste@users.noreply.github.com commit -qm teste
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" imagens-tv

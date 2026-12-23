@@ -88,7 +88,7 @@ namespace Cometa
                 if (s == 0) try { g = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Page>(Encoding.UTF8.GetString(d)); } catch (Exception) { }
                 if (g == null || g.e == null)
                 {
-                    note = s == 1 ? "Libere no celular:\nabra o Cometa e toque em Liberar." : s == 3 ? "O celular não respondeu.\nVeja se o Cometa dele está atualizado." : "Não consegui abrir esta pasta.";
+                    note = s == 1 ? "Libere " + hub.OnDevice + ":\nabra o Cometa e escolha Liberar." : s == 3 ? "Sem resposta.\nVeja se o Cometa " + (hub.PhoneKind == "tv" ? "da TV" : "do " + hub.Device) + " está atualizado." : "Não consegui abrir esta pasta.";
                 }
                 else
                 {

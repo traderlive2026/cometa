@@ -132,6 +132,8 @@ object Net {
     }
     fun isTv(c: Context) = (c.getSystemService(android.app.UiModeManager::class.java).currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) ||
         c.packageManager.hasSystemFeature("android.software.leanback") || c.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    /** Para quem chegou sem ter aparecido na busca: o nome diz se é um computador. */
+    fun guessKind(name: String) = if (name.contains("mac", true)) "mac" else "cel"
     fun myKind(c: Context) = if (isTv(c)) "tv" else if (c.resources.configuration.smallestScreenWidthDp >= 600) "tab" else "cel"
     fun icon(kind: String) = when (kind) { "cel" -> R.drawable.i_cel; "tab" -> R.drawable.i_tab; "tv" -> R.drawable.i_tv; else -> R.drawable.i_mac }
 

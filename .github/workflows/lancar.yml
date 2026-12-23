@@ -39,13 +39,14 @@ jobs:
           V="${{ needs.versao.outputs.v }}"
           printf %s "$KEYSTORE" | base64 -d > /tmp/cometa.p12
           cd android && ./gradlew assembleRelease -Pversao="$V" -Prepo="$GITHUB_REPOSITORY"
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Cometa-$V.apk"
+          cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "$GITHUB_WORKSPACE/Cometa-$V.apk"
+          cp app/build/outputs/apk/tv/release/app-tv-release.apk "$GITHUB_WORKSPACE/Cometa-TV-$V.apk"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: "Cometa-*.apk", if-no-files-found: error }
   mac:
     needs: versao
     if: needs.versao.outputs.nova == 'sim'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: VERSAO="${{ needs.versao.outputs.v }}" REPO="$GITHUB_REPOSITORY" ./mac/montar.sh universal

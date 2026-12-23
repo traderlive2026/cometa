@@ -45,6 +45,9 @@ final class Hub {
     private var pulls = Pulls()
     var peek: () -> Void = {}
 
+    /// Como chamar o aparelho conectado nas mensagens.
+    var device: String { ["tv": "TV", "tab": "tablet"][phoneKind] ?? "celular" }
+    var toDevice: String { phoneKind == "tv" ? "na TV" : "no " + device }
     /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
     var phoneKind: String { guard let p = phone else { return "cel" }
         // Quando é o aparelho que chama, o tipo ainda não é conhecido: o nome da TV diz o que ela é.
@@ -206,7 +209,7 @@ final class Hub {
         let n = o.ok == 1 ? "1 arquivo" : "\(o.ok) arquivos"
         if !saved.isEmpty { received = saved; NSSound(named: "Glass")?.play() }
         if o.cancelled { state = .done("Cancelado", "", false) }
-        else if good { state = .done(n, o.sending ? "No celular" : saved.isEmpty ? "No Mac" : "Em Downloads", true) }
+        else if good { state = .done(n, o.sending ? toDevice.prefix(1).uppercased() + toDevice.dropFirst() : saved.isEmpty ? "No Mac" : "Em Downloads", true) }
         else { state = .done("\(o.ok) de \(o.count)", "Tente de novo", false) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             if let self, case .done = self.state { self.state = .idle }

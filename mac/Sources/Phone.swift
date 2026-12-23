@@ -73,7 +73,7 @@ final class PhoneView: NSView {
         if big {
             NSGraphicsContext.restoreGraphicsState()
             shape.lineWidth = hot ? 3 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
-            frame(); grip(body); setAccessibilityLabel("Celular \(hub.phone?.name ?? "")"); return
+            frame(); grip(body); setAccessibilityLabel("\(hub.device) \(hub.phone?.name ?? "")"); return
         }
         func ring(_ r: CGFloat, _ a: CGFloat, _ w: CGFloat = 1) {
             let p = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -102,7 +102,7 @@ final class PhoneView: NSView {
         Look.write(b, 12, Look.soft, .regular, in: NSRect(x: body.minX + 10, y: body.minY + (tv ? 161 : 235), width: body.width - 20, height: 18))
         NSGraphicsContext.restoreGraphicsState()
         shape.lineWidth = hot ? 2.5 : 1.2; Look.gold.withAlphaComponent(hot ? 1 : 0.6).setStroke(); shape.stroke()
-        frame(); grip(body); setAccessibilityLabel("Celular \(a), \(b)")
+        frame(); grip(body); setAccessibilityLabel("\(hub.device) \(a), \(b)")
     }
 
     // MARK: Puxar pelo canto

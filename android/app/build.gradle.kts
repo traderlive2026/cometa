@@ -14,6 +14,14 @@ android {
         versionCode = versao.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
         buildConfigField("String", "REPO", "\"${property("repo")}\"")
     }
+    // A TV tem um pacote próprio: mira o Android 10 para usar a permissão comum de arquivos,
+    // porque o Fire TV não grava a de "todos os arquivos".
+    flavorDimensions += "aparelho"
+    productFlavors {
+        create("mobile") { dimension = "aparelho"; buildConfigField("boolean", "TV", "false") }
+        create("tv") { dimension = "aparelho"; targetSdk = 29; buildConfigField("boolean", "TV", "true") }
+    }
+    lint { disable += "ExpiredTargetSdkVersion" }
     signingConfigs {
         if (chave != null) create("release") {
             storeFile = file(chave); storePassword = System.getenv("COMETA_SENHA")

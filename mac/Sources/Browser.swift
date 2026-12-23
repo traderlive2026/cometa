@@ -180,7 +180,7 @@ final class Browser: NSView, NSCollectionViewDataSource, NSCollectionViewDelegat
             guard let self, self.turn == mine else { return }
             self.busy = false
             guard s == 0, let g = try? JSONDecoder().decode(Page.self, from: d) else {
-                self.note = s == 1 ? "Libere no celular:\nabra o Cometa e toque em Liberar." : s == 3 ? "O celular não respondeu.\nVeja se o Cometa dele está atualizado." : "Não consegui abrir esta pasta."
+                self.note = s == 1 ? "Libere \(self.hub.toDevice):\nabra o Cometa e escolha Liberar." : s == 3 ? "Sem resposta.\nVeja se o Cometa \(self.hub.phoneKind == "tv" ? "da TV" : "do \(self.hub.device)") está atualizado." : "Não consegui abrir esta pasta."
                 return
             }
             var e = g.e

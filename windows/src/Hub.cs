@@ -136,6 +136,10 @@ namespace Cometa
             }
         }
 
+        /// Como chamar o aparelho conectado nas mensagens.
+        public string Device { get { return PhoneKind == "tv" ? "TV" : PhoneKind == "tab" ? "tablet" : "celular"; } }
+        public string OnDevice { get { return PhoneKind == "tv" ? "na TV" : "no " + Device; } }
+        public string TheDevice { get { return PhoneKind == "tv" ? "a TV" : "o " + Device; } }
         /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
         public string PhoneKind
         {
@@ -202,7 +206,7 @@ namespace Cometa
             var n = o.Ok == 1 ? "1 arquivo" : o.Ok + " arquivos";
             if (saved.Count > 0) { received = saved; System.Media.SystemSounds.Asterisk.Play(); }
             if (o.Cancelled) { DoneA = "Cancelado"; DoneB = ""; DoneGood = false; }
-            else if (good) { DoneA = n; DoneB = o.Sending ? "No celular" : saved.Count == 0 ? "No computador" : "Em Downloads"; DoneGood = true; }
+            else if (good) { DoneA = n; DoneB = o.Sending ? char.ToUpper(OnDevice[0]) + OnDevice.Substring(1) : saved.Count == 0 ? "No computador" : "Em Downloads"; DoneGood = true; }
             else { DoneA = o.Ok + " de " + o.Count; DoneB = "Tente de novo"; DoneGood = false; }
             Set(State.Done);
             Later(2500, () => { if (State == State.Done) Set(State.Idle); });

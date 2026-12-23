@@ -36,6 +36,7 @@ object Updater {
      */
     fun check(result: (new: Release?, reached: Boolean) -> Unit) {
         if (BuildConfig.REPO.isEmpty()) { result(null, false); return }
+        val tv = BuildConfig.TV || (Build.VERSION.SDK_INT >= 30 && onTv)
         Thread {
             val base = "https://github.com/${BuildConfig.REPO}/releases"
             val v = runCatching {
@@ -43,10 +44,14 @@ object Updater {
                 h.requestMethod = "HEAD"; h.instanceFollowRedirects = false; h.useCaches = false; h.connectTimeout = 8000; h.readTimeout = 15000
                 try { h.responseCode; h.getHeaderField("Location")?.substringAfterLast("/tag/v", "")?.takeIf { VERSION.matches(it) } } finally { h.disconnect() }
             }.getOrNull()
-            val r = if (v != null && newer(v, BuildConfig.VERSION_NAME)) Release(v, "$base/download/v$v/Cometa-$v.apk") else null
+            // Na TV que ainda está com o pacote comum, a mesma versão também serve: é a troca para o de TV.
+            val change = tv && !BuildConfig.TV && v != null && !newer(BuildConfig.VERSION_NAME, v)
+            val r = if (v != null && (change || newer(v, BuildConfig.VERSION_NAME))) Release(v, "$base/download/v$v/Cometa-${if (tv) "TV-" else ""}$v.apk") else null
             Hub.main.post { result(r, v != null) }
         }.start()
     }
+    /** Preenchido ao abrir o app: este aparelho é uma TV. */
+    var onTv = false
     private val VERSION = Regex("\\d+(\\.\\d+){1,2}")
 
     private const val APK = "Cometa-atualizacao.apk"
