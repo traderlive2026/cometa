@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hub.askPair = { [weak self] p in self?.perform(#selector(AppDelegate.ask(_:)), with: p, afterDelay: 0, inModes: [.common]) }
         hub.pairDone = { [weak self] p, ok in self?.paired(p, ok) }
         hub.peek = { [weak self] in guard let p = self?.panel.phone, p.big else { return }; p.browser.show(files: p.browser.files) }
+        PhoneView.radar = { [weak self] in self?.radar.open() }
         hub.start()
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -83,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(hidden ? "Mostrar \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) na tela" : "Esconder \(hub.phoneKind == "tv" ? "a TV" : "o " + hub.device) da tela", #selector(toggle))
             add("Fechar a janelinha", #selector(leave))
         } else { add("Nenhum celular conectado", nil) }
-        add("Dispositivos por perto", #selector(nearby))
+        add("Mostrar dispositivos encontrados", #selector(nearby))
         add("Mostrar recebidos", #selector(received)); m.addItem(.separator())
         let ps = hub.store.peers
         if !ps.isEmpty {

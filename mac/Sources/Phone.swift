@@ -29,6 +29,9 @@ final class PhoneView: NSView {
         if big { browser.show(files: browser.files || hub.computer) } else { browser.clear() }
         needsLayout = true; needsDisplay = true
     } }
+    /// Abre o radar; quem liga é o app.
+    static var radar: () -> Void = {}
+    @objc private func found() { Self.radar() }
     /// Os três pontinhos discretos que abrem as opções.
     private lazy var dots: Tap = Tap("•••", bare: true) { [weak self] in
         guard let self, let m = self.menu(for: NSEvent()) else { return }
@@ -175,6 +178,7 @@ final class PhoneView: NSView {
         if case .busy = hub.state { add("Cancelar envio", #selector(cancel)) }
         if hub.canReconnect { add("Reconectar", #selector(again)) }
         add(big ? "Deixar pequeno" : hub.computer ? "Abrir a pasta Downloads" : "Ver fotos e arquivos", #selector(grow))
+        add("Mostrar dispositivos encontrados", #selector(found))
         add("Mostrar recebidos", #selector(show)); add("Informações do aparelho", #selector(about))
         m.addItem(.separator()); add("Fechar", #selector(leave))
         return m
