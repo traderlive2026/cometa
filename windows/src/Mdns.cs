@@ -184,6 +184,9 @@ namespace Cometa
             var q = new Packet(false);
             q.Question(Service, 12);
             SendAll(q, null);
+            // Quem está procurando aqui também se apresenta, direto, a cada aparelho já achado.
+            List<string> others; lock (gate) others = live.Values.Select(v => v.N.Hosts[0]).ToList();
+            foreach (var h in others) { IPAddress a; if (IPAddress.TryParse(h, out a)) Direct(a, Port, 120); }
             lock (gate)
             {
                 if (!looking) return;
@@ -272,6 +275,19 @@ namespace Cometa
                     catch (SocketException) { }
         }
 
+        /// Manda o anúncio só para um endereço, com o IP daqui que alcança aquele lado.
+        void Direct(IPAddress to, int port, int ttl)
+        {
+            if (socket == null || to.AddressFamily != AddressFamily.InterNetwork) return;
+            try
+            {
+                IPAddress local;
+                using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)) { s.Connect(to, port); local = ((IPEndPoint)s.LocalEndPoint).Address; }
+                lock (sending) socket.SendTo(Mine(local, ttl).Bytes(), new IPEndPoint(to, port));
+            }
+            catch (SocketException) { }
+        }
+
         // MARK: Recebimento
 
         void Listen()
@@ -320,7 +336,8 @@ namespace Cometa
                 if (!response && (q.Equals(Service, StringComparison.OrdinalIgnoreCase) || q.Equals(mine, StringComparison.OrdinalIgnoreCase) || q.Equals(host, StringComparison.OrdinalIgnoreCase)))
                 {
                     Announce(120);
-                    if (from.Port != Port) Announce(10, from);
+                    // E direto para quem perguntou: há roteador que não repassa o aviso geral do computador para o Wi-Fi.
+                    Direct(from.Address, from.Port, from.Port != Port ? 10 : 120);
                     return;
                 }
             }
