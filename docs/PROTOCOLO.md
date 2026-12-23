@@ -2,7 +2,7 @@
 
 O mesmo protocolo vale para Android, Mac e Windows. Quem é encontrado escuta, quem toca conecta. O computador escuta sempre e só procura com a janela **Dispositivos por perto** aberta; o Android faz os dois papéis só com o app na tela.
 
-- **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex), `nome` `tipo` (`mac`, `pc`, `cel`, `tab`, `tv`; sem ele, `mac`), `so` (sistema), `v` (versão do Cometa) e, nos computadores, `navega=1` (deixa outro computador autorizado ver a pasta Downloads).
+- **Descoberta:** mDNS, serviço `_cometa._tcp`, com TXT `id` (16 bytes em hex), `nome` `tipo` (`mac`, `pc`, `cel`, `tab`, `tv`; sem ele, `mac`), `so` (sistema), `v` (versão do Cometa) e, nos computadores, `navega=1` (deixa outro computador autorizado ver as pastas pessoais, sem as ocultas nem as do sistema). Operação 7 `{q, m?}`: busca em todas as pastas pelo nome; com `m`, só fotos e vídeos.
 - **Transporte:** uma única conexão TCP na rede local, usada nos dois sentidos.
 - **Quadro:** `u32` big-endian com o tamanho, depois o conteúdo.
 - **Criptografia:** ECDH P-256 a cada conexão, HKDF-SHA256, HMAC-SHA256 e AES-256-GCM (acelerado pelo processador).
