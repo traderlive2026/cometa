@@ -71,6 +71,7 @@ namespace Cometa
                     case "ok": line(-0.3f, 0.02f, -0.08f, 0.24f); line(-0.08f, 0.24f, 0.32f, -0.22f); break;
                     case "alert": line(0, -0.3f, 0, 0.08f); line(0, 0.3f, 0, 0.31f); break;
                     case "folder": box(-0.45f, -0.22f, 0.9f, 0.56f, 0.08f); line(-0.4f, -0.32f, -0.1f, -0.32f); break;
+                    case "search": g.DrawEllipse(p, c.X - 0.4f * z, c.Y - 0.4f * z, 0.55f * z, 0.55f * z); line(0.08f, 0.08f, 0.4f, 0.4f); break;
                     case "file": box(-0.3f, -0.42f, 0.6f, 0.84f, 0.08f); break;
                     default: box(-0.38f, -0.34f, 0.76f, 0.52f, 0.05f); line(-0.52f, 0.32f, 0.52f, 0.32f); break;
                 }

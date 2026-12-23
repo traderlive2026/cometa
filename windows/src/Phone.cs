@@ -37,7 +37,9 @@ namespace Cometa
 
         public void Place()
         {
-            wasTv = Tv; SetBig(false); Size = Scale(SmallW, SmallH);
+            wasTv = Tv;
+            if (hub.Computer) { PlaceComputer(); return; }
+            SetBig(false); Size = Scale(SmallW, SmallH);
             var s = Screen.PrimaryScreen.WorkingArea;
             var at = new Point(s.Right - Width - 8, s.Bottom - Height - 8);
             var saved = Settings.Get("lugar").Split(',');
@@ -50,11 +52,29 @@ namespace Cometa
                 }
             Location = at;
         }
+        /// Outro computador: uma janela só, do tamanho que a pessoa deixar, onde ela puser.
+        void PlaceComputer()
+        {
+            var s = Screen.PrimaryScreen.WorkingArea;
+            var size = Settings.Get("janelaPC").Split(','); var at = Settings.Get("lugarPC").Split(',');
+            int w, h, x, y;
+            if (size.Length != 2 || !int.TryParse(size[0], out w) || !int.TryParse(size[1], out h)) { w = (int)(760 * K); h = (int)(520 * K); }
+            w = Math.Min(Math.Max(w, (int)(360 * K)), s.Width); h = Math.Min(Math.Max(h, (int)(300 * K)), s.Height);
+            var where = new Point(s.Left + (s.Width - w) / 2, s.Top + (s.Height - h) / 2);
+            if (at.Length == 2 && int.TryParse(at[0], out x) && int.TryParse(at[1], out y))
+                foreach (var sc in Screen.AllScreens)
+                {
+                    var i = Rectangle.Intersect(sc.WorkingArea, new Rectangle(x, y, w, h));
+                    if (i.Width > 90 && i.Height > 90) where = new Point(x, y);
+                }
+            Big = true; Browser.Visible = true; Bounds = new Rectangle(where, new Size(w, h)); PerformLayout();
+        }
+        public void Remember() { if (hub.Computer) Settings.Set("lugarPC", Left + "," + Top); }
         void SetBig(bool big)
         {
             if (big == Big) return;
             Big = big; Browser.Visible = big;
-            if (big) Browser.Show(Browser.Files || hub.Computer); else Browser.Clear();
+            if (big) Browser.Show(Browser.Files); else Browser.Clear();
             Invalidate();
         }
         /// Muda o tamanho mantendo a proporção de celular e o canto oposto parado.
@@ -75,12 +95,14 @@ namespace Cometa
         /// Cabe num espaço, para várias ficarem lado a lado.
         public void FitInside(int w, int h)
         {
+            if (hub.Computer) { Size = new Size(Math.Max((int)(360 * K), Math.Min(Width, w)), Math.Max((int)(300 * K), Math.Min(Height, h))); return; }
             int height = (int)Math.Min(Math.Min(Height, h), w / Ratio);
             Stretch(Math.Max(height, SmallH * K), Bounds, false, true);
         }
         public void Toggle() { Toggle(true); }
         void Toggle(bool focus)
         {
+            if (hub.Computer) { if (focus) Activate(); return; }
             if (Big) Fit(SmallH * K);
             else { float h; if (!float.TryParse(Settings.Get(Saved), out h) || h < Line * K) h = (Tv ? 480 : 640) * K; Fit(h); if (focus) Activate(); }
         }
@@ -88,13 +110,20 @@ namespace Cometa
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            if (Browser != null) Browser.Bounds = new Rectangle((int)(28 * K), (int)(24 * K), Width - (int)(56 * K), Height - (int)((Tv ? 58 : 48) * K));
+            if (Browser != null && hub.Computer) Browser.Bounds = new Rectangle((int)(16 * K), (int)(12 * K), Width - (int)(32 * K), Height - (int)(24 * K));
+            else if (Browser != null) Browser.Bounds = new Rectangle((int)(28 * K), (int)(24 * K), Width - (int)(56 * K), Height - (int)((Tv ? 58 : 48) * K));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; Look.Smooth(g); g.ScaleTransform(K, K);
             float w = Width / K, h = Height / K;
+            if (hub.Computer)
+            {
+                // Só a tela: cantos redondos e um aro dourado.
+                using (var shape = Look.Round(new RectangleF(1, 1, w - 2, h - 2), Radius - 2)) { using (var dark = new SolidBrush(Look.Dark)) g.FillPath(dark, shape); Look.Stroke(g, shape, Look.A(hot ? 1 : 0.7), hot ? 2.5f : 1.4f); }
+                return;
+            }
             var body = new RectangleF(14, 14, w - 28, h - (Tv ? 38 : 28));
             var c = new PointF(w / 2, body.Y + (Tv ? 74 : 118));
             // A moldura da janela e, dentro dela, o corpo do celular.
@@ -199,7 +228,14 @@ namespace Cometa
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (pulling != null)
+            if (pulling != null && hub.Computer)
+            {
+                var now = MousePosition; var f = pulling.From;
+                int dx = (now.X - pulling.Mouse.X) * (pulling.Left ? -1 : 1), dy = (now.Y - pulling.Mouse.Y) * (pulling.Top ? -1 : 1);
+                int nw = Math.Max((int)(360 * K), f.Width + dx), nh = Math.Max((int)(300 * K), f.Height + dy);
+                Bounds = new Rectangle(pulling.Left ? f.Right - nw : f.Left, pulling.Top ? f.Bottom - nh : f.Top, nw, nh);
+            }
+            else if (pulling != null)
             {
                 var now = MousePosition;
                 float dx = (now.X - pulling.Mouse.X) * (pulling.Left ? -1 : 1), dy = (now.Y - pulling.Mouse.Y) * (pulling.Top ? -1 : 1);
@@ -211,7 +247,9 @@ namespace Cometa
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (pulling != null) { if (Height < Line * K) Fit(SmallH * K); else Settings.Set(Saved, ((float)Height).ToString()); }
+            if (pulling != null && hub.Computer) { Settings.Set("janelaPC", Width + "," + Height); Remember(); }
+            else if (pulling != null) { if (Height < Line * K) Fit(SmallH * K); else Settings.Set(Saved, ((float)Height).ToString()); }
+            else if (moving != null && hub.Computer) Remember();
             else if (moving != null && !Big) Settings.Set("lugar", Left + "," + Top);
             pulling = null; moving = null; Invalidate();
         }
@@ -222,7 +260,7 @@ namespace Cometa
             menu.Items.Clear();
             if (hub.State == State.Busy) menu.Items.Add("Cancelar envio", null, (s, e) => hub.Cancel());
             if (hub.CanReconnect) menu.Items.Add("Reconectar", null, (s, e) => hub.Reconnect(t => { }));
-            menu.Items.Add(Big ? "Deixar pequeno" : hub.Computer ? "Abrir a pasta Downloads" : "Ver fotos e arquivos", null, (s, e) => Toggle());
+            if (!hub.Computer) menu.Items.Add(Big ? "Deixar pequeno" : "Ver fotos e arquivos", null, (s, e) => Toggle());
             menu.Items.Add("Mostrar recebidos", null, (s, e) => hub.ShowReceived());
             menu.Items.Add("Informações do aparelho", null, (s, e) => MessageBox.Show(this, string.Join("\n", hub.ConnectedInfo().ToArray()), "Informações do aparelho"));
             menu.Items.Add(new ToolStripSeparator());
@@ -259,7 +297,7 @@ namespace Cometa
         {
             if (turn == hub.Turn) return;
             turn = hub.Turn;
-            if (hub.Computer) { Browser.Files = true; Browser.Folder = ""; if (!Big) Toggle(false); else Browser.Show(true); }
+            if (hub.Computer) { Browser.Folder = ""; Browser.Show(false); }
             else if (Big) Browser.Show(Browser.Files);
         }
     }

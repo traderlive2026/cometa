@@ -88,6 +88,8 @@ namespace Cometa
         public List<string> Received = new List<string>();
         /// Onde caem os arquivos e o que outro computador pode ver.
         public string Downloads = Folders.Downloads;
+        /// O que outro computador autorizado pode ver daqui.
+        public string Personal = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         public Hub(Store s) { Store = s; ui.CreateControl(); var h = ui.Handle; }
 

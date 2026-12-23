@@ -167,7 +167,9 @@ namespace Cometa
                 File.WriteAllText(Path.Combine(shared, ".oculto"), "x");
                 using (var b = new Bitmap(900, 600)) { using (var g = Graphics.FromImage(b)) g.Clear(Color.SteelBlue); b.Save(Path.Combine(shared, "praia.jpg"), ImageFormat.Jpeg); }
                 File.WriteAllText(Path.Combine(shared, "Fotos", "dentro.txt"), "dentro");
-                other.Downloads = shared; hub.Downloads = mine;
+                other.Downloads = shared; other.Personal = shared; hub.Downloads = mine; hub.Personal = mine;
+                Directory.CreateDirectory(Path.Combine(shared, "AppData")); File.WriteAllText(Path.Combine(shared, "AppData", "chave.txt"), "x");
+                Directory.CreateDirectory(Path.Combine(shared, "Documents"));
                 // Aparelho ja visto aparece so pela batida na porta, sem aviso nenhum na rede; o desligado nao.
                 Settings.Set("vistos", new string('a', 32) + "\tVisto antes\tpc\t47802\t127.0.0.1\tWindows 11\t0.6.1\t1\n" + new string('b', 32) + "\tDesligado\tmac\t9\t127.0.0.1\t\t\t0");
                 var quick = new Mdns(Enumerable.Repeat((byte)7, 16).ToArray(), "Rapido", 1);
@@ -209,10 +211,17 @@ namespace Cometa
             After(5000, () =>
             {
                 Check("ligou no computador", L != null && S.Computer && With(other, hub).Link != null);
-                Check("janelinha grande na tela", Win.Visible && Win.Big);
+                Check("janela do computador na tela", Win.Visible && Win.Big);
+                Say("galeria: " + string.Join(", ", Win.Browser.Items.Select(x => x.n).ToArray()));
+                Check("a galeria mostra as fotos", Win.Browser.Items.Count == 1 && Win.Browser.Items[0].n == "praia.jpg");
+                Shot(Win, "12a-galeria-pc"); Win.Browser.Show(true);
+            });
+            After(3000, () =>
+            {
                 var names = Win.Browser.Items.Select(x => x.n).ToList();
                 Say("lista: " + string.Join(", ", names.ToArray()));
-                Check("mostra a pasta Downloads do outro, sem ocultos", names.SequenceEqual(new[] { "Fotos", "grande.bin", "praia.jpg", "relatorio de dezembro.txt" }));
+                Check("mostra as pastas do outro, sem ocultos nem as do sistema", names.SequenceEqual(new[] { "Documents", "Fotos", "grande.bin", "praia.jpg", "relatorio de dezembro.txt" }));
+                S.Pull("AppData/chave.txt", false, Path.Combine(output, "s5"), ok => Check("pasta do sistema nao abre", !ok));
                 Shot(Win, "12-computador");
                 S.Pull("relatorio de dezembro.txt", false, Path.Combine(output, "relatorio.txt"), ok => Check("puxou um arquivo do outro computador", ok));
                 S.Pull("grande.bin", false, Path.Combine(output, "grande.bin"), ok => Check("puxou 20 MB", ok && new FileInfo(Path.Combine(output, "grande.bin")).Length == 20000000));
@@ -231,7 +240,7 @@ namespace Cometa
             });
             After(3000, () =>
             {
-                Check("abriu a subpasta", Win.Browser.Items.Count == 1 && Win.Browser.Items[0].n == "dentro.txt");
+                Shot(Win, "13b-subpasta"); Check("abriu a subpasta", Win.Browser.Items.Count == 1 && Win.Browser.Items[0].n == "dentro.txt");
                 Check("baixar vai para os meus Downloads", File.Exists(Path.Combine(mine, "praia.jpg")));
                 S.Send(new[] { Path.Combine(output, "puxada.jpg") }, Win.Browser.DropFolder);
             });
@@ -243,25 +252,33 @@ namespace Cometa
             After(3000, () =>
             {
                 Check("soltar na janela grava em Downloads do outro", File.Exists(Path.Combine(shared, "relatorio.txt")));
-                Check("o outro lado nao ve meu disco inteiro", With(other, hub).Computer);
-                Off(other);
+                Win.Browser.Open(""); Win.Browser.Show(true); Win.Browser.Search = "dentro";
             });
             After(3000, () =>
             {
-                Check("caiu a conexao e a janelinha fica", Win.Visible && S.Lost && L == null);
-                Check("oferece reconectar", S.CanReconnect);
-                Shot(Win, "14-desconectado");
-                Win.ShowMenu(new Point(10, 10));
-                Say("menu: " + string.Join(", ", Win.Menu_.Items.OfType<ToolStripMenuItem>().Select(x => x.Text).ToArray()));
-                Win.Menu_.Close();
-                Say("info: " + string.Join(" | ", S.ConnectedInfo().ToArray()));
-                S.Reconnect(t => Say(t));
+                Say("busca: " + string.Join(", ", Win.Browser.Items.Select(x => x.p).ToArray()));
+                Check("a busca acha dentro das pastas", Win.Browser.Items.Count == 1 && Win.Browser.Items[0].p == "Fotos/dentro.txt");
+                Shot(Win, "13c-busca"); Win.Browser.Search = "chave";
             });
-            After(5000, () =>
+            After(3000, () =>
             {
-                Check("reconectou", L != null && !S.Lost && Win.Big && Win.Browser.Items.Count > 0);
-                Win.Toggle();
+                Check("a busca nao entra na pasta do sistema", Win.Browser.Items.Count == 0);
+                Win.Bounds = new Rectangle(40, 30, 900, 560);
+                Check("a janela muda de lugar e de tamanho", Win.Left == 40 && Win.Width == 900 && Win.Height == 560);
+                Win.Browser.Search = "";
             });
+            After(2000, () =>
+            {
+                Shot(Win, "13d-grande");
+                Off(other);
+            });
+            After(1000, () => Check("logo que cai a janela ainda esta la", tray.Windows.Count == 1));
+            After(4000, () =>
+            {
+                Check("o outro fechou: a janela some sozinha", tray.Windows.Count == 0 && hub.Sessions.Count == 0);
+                radar.Open(); radar.Go(pc2, new List<string>());
+            });
+            After(5000, () => Check("ligou de novo pelo radar", L != null && Win.Visible && Win.Big));
 
             // Mexer nos arquivos do outro: renomear, apagar, editar, copiar e colar.
             Func<string, string> there = n => Path.Combine(shared, n);
@@ -270,8 +287,7 @@ namespace Cometa
             {
                 File.WriteAllText(there("nota.txt"), "antes");
                 Directory.CreateDirectory(there("Velha")); File.WriteAllText(there("Velha\\a.txt"), "a");
-                Win.Toggle();
-            });
+                });
             After(1500, () => Win.Browser.Show(true));
             After(2500, () =>
             {
@@ -294,6 +310,7 @@ namespace Cometa
             After(3000, () =>
             {
                 Check("apagar arquivo e pasta no outro", !File.Exists(there("novo nome.txt")) && !Directory.Exists(there("Velha")));
+                S.Delete(new List<string> { "Documents" }, why => Check("nao apaga pasta principal", why != null));
                 S.Delete(new List<string> { "..", "../segredo.txt", "", ".oculto" }, why => Check("nao apaga fora da pasta nem a propria pasta", why != null));
                 S.Rename("nota.txt", "..\\fora.txt", why => Check("renomear nao sai da pasta", why != null));
                 S.Rename("nota.txt", "praia.jpg", why => Check("renomear nao passa por cima de outro", why != null));
@@ -316,7 +333,7 @@ namespace Cometa
             After(1500, () =>
             {
                 Check("fechar tira a janelinha", tray.Windows.Count == 0 && hub.Sessions.Count == 0);
-                Check("o outro continua com a janela dele, desconectado", With(other, hub).Lost);
+                Check("o outro percebe que fechou", With(other, hub) == null || With(other, hub).Lost);
             });
             // Os dois clicam ao mesmo tempo: tem que sobrar uma ligação funcionando.
             for (int round = 1; round <= 5; round++)
@@ -346,13 +363,14 @@ namespace Cometa
                     var h = new Hub(new Store(Path.Combine(temp, store))); h.AskPair = p => p.Answer(true); h.Start(port); return h;
                 };
                 third = make("c", 47803); fourth = make("d", 47804);
-                other.Downloads = dirs[0]; third.Downloads = dirs[1]; fourth.Downloads = dirs[2];
+                other.Personal = dirs[0]; third.Personal = dirs[1]; fourth.Personal = dirs[2];
                 var all = new[] { other, third, fourth };
                 for (int i = 0; i < 3; i++)
                     hub.Reach(new Nearby { Id = all[i].Store.Me, Name = "PC " + (i + 1), Kind = "pc", Hosts = new List<string> { "127.0.0.1" }, Port = all[i].Listener.Port, Browses = true },
                         new List<string>(), t => { }, ok => Say("ligou " + ok));
             });
-            After(9000, () =>
+            After(9000, () => { foreach (var f in tray.Windows.Values) f.Browser.Show(true); });
+            After(3000, () =>
             {
                 var wins = tray.Windows.Values.Where(f => f.Visible).ToList();
                 Check("tres aparelhos ao mesmo tempo, tres telas", hub.Sessions.Count == 3 && wins.Count == 3);

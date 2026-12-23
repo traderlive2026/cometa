@@ -29,36 +29,54 @@ namespace Cometa
         float scroll; readonly HashSet<int> selected = new HashSet<int>(); int anchor = -1;
         public Action Shrink = () => { };
         /// Pasta onde cai o que for solto aqui; nulo = Downloads do celular.
-        public string DropFolder { get { return Files && Folder.Length > 0 ? Folder : null; } }
+        public string DropFolder { get { return Files && Folder.Length > 0 && Query.Length == 0 ? Folder : null; } }
 
         public Browser(Session h, float scale)
         {
             hub = h; k = scale; AllowDrop = true; BackColor = Look.Dark;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+            find = new TextBox { BorderStyle = BorderStyle.None, BackColor = Look.Lit, ForeColor = Look.Text, Visible = false, Font = new Font("Segoe UI", 10f) };
+            Controls.Add(find);
+            // Só procura quando a pessoa para de digitar.
+            wait.Tick += (s, e) => { wait.Stop(); Show(true); };
+            find.TextChanged += (s, e) => { if (!quiet) { wait.Stop(); wait.Start(); } };
         }
+        readonly TextBox find; bool quiet;
+        readonly System.Windows.Forms.Timer wait = new System.Windows.Forms.Timer { Interval = 350 };
+        public string Search { get { return find.Text; } set { find.Text = value; } }
+        void Unfind() { quiet = true; find.Text = ""; quiet = false; wait.Stop(); }
+        void PlaceFind()
+        {
+            find.Visible = Pc && Files;
+            find.Bounds = new Rectangle((int)(34 * k), (int)(40 * k), Math.Max(10, Width - (int)(46 * k)), (int)(20 * k));
+        }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); if (find != null) { PlaceFind(); scroll = Math.Max(0, Math.Min(scroll, Content - Area.Height)); Invalidate(); } }
 
         float W { get { return Width / k; } }
         float H { get { return Height / k; } }
-        float Top_ { get { return Files && Folder.Length > 0 ? 66 : 36; } }
+        bool Pc { get { return hub.Computer; } }
+        bool Rows { get { return Files && !Pc; } }
+        string Query { get { return Pc && Files ? find.Text.Trim() : ""; } }
+        float Top_ { get { return (Files && Folder.Length > 0 ? 66 : 36) + (Pc && Files ? 32 : 0); } }
         RectangleF Area { get { return new RectangleF(0, Top_, W, Math.Max(0, H - Top_ - 72)); } }
         RectangleF Tabs { get { float w = Math.Min(W, 300); return new RectangleF((W - w) / 2, H - 36, w, 35); } }
-        RectangleF Back { get { return new RectangleF(0, 34, 78, 24); } }
+        RectangleF Back { get { return new RectangleF(0, Pc ? 66 : 34, 78, 24); } }
         RectangleF Minus { get { return new RectangleF(W - 28, 3, 26, 22); } }
         RectangleF Stop { get { return new RectangleF(W - 84, H - 66, 84, 24); } }
-        int Columns { get { return Math.Max(3, (int)(W / 125)); } }
-        float CellW { get { return Files ? W : (float)Math.Floor((W - (Columns - 1) * 2) / Columns); } }
-        float CellH { get { return Files ? 40 : CellW; } }
+        int Columns { get { return Pc ? Math.Max(2, (int)(W / 122)) : Math.Max(3, (int)(W / 125)); } }
+        float CellW { get { return Rows ? W : (float)Math.Floor((W - (Columns - 1) * 2) / Columns); } }
+        float CellH { get { return Rows ? 40 : Pc ? 118 : CellW; } }
         RectangleF Cell(int i)
         {
             var a = Area;
-            if (Files) return new RectangleF(0, a.Y + i * 40 - scroll, W, 40);
+            if (Rows) return new RectangleF(0, a.Y + i * 40 - scroll, W, 40);
             return new RectangleF((i % Columns) * (CellW + 2), a.Y + (i / Columns) * (CellH + 2) - scroll, CellW, CellH);
         }
-        float Content { get { return Files ? Items.Count * 40 : ((Items.Count + Columns - 1) / Columns) * (CellH + 2); } }
+        float Content { get { return Rows ? Items.Count * 40 : ((Items.Count + Columns - 1) / Columns) * (CellH + 2); } }
         int At(PointF p)
         {
             if (!Area.Contains(p)) return -1;
-            int first = Files ? (int)(scroll / 40) : (int)(scroll / (CellH + 2)) * Columns;
+            int first = Rows ? (int)(scroll / 40) : (int)(scroll / (CellH + 2)) * Columns;
             for (int i = Math.Max(0, first); i < Items.Count && Cell(i).Top < Area.Bottom; i++) if (Cell(i).Contains(p)) return i;
             return -1;
         }
@@ -67,14 +85,14 @@ namespace Cometa
 
         public void Show(bool files)
         {
-            Files = files || hub.Computer; Items.Clear(); more = -1; turn++; busy = false; waiting.Clear(); selected.Clear(); anchor = -1; scroll = 0;
+            Files = files; PlaceFind(); Items.Clear(); more = -1; turn++; busy = false; waiting.Clear(); selected.Clear(); anchor = -1; scroll = 0;
             Load(0); Invalidate();
         }
         /// Sem conexão a lista fica vazia, com o aviso, até reconectar ou fechar.
         public void Off() { if (Items.Count > 0 || note != Gone) { Clear(); note = Gone; Invalidate(); } }
         const string Gone = "Desconectado.\nOs três pontinhos têm as opções.";
-        public void Open(string p) { Folder = p; Show(true); }
-        public void Clear() { turn++; Items.Clear(); more = -1; Folder = ""; waiting.Clear(); selected.Clear(); foreach (var b in cache.Values) b.Dispose(); cache.Clear(); }
+        public void Open(string p) { Unfind(); Folder = p; Show(true); }
+        public void Clear() { Unfind(); turn++; Items.Clear(); more = -1; Folder = ""; waiting.Clear(); selected.Clear(); foreach (var b in cache.Values) b.Dispose(); cache.Clear(); }
 
         void Load(int from)
         {
@@ -82,8 +100,11 @@ namespace Cometa
             busy = true; int mine = turn;
             if (from == 0) note = "Abrindo…";
             var q = new Dictionary<string, object> { { "o", from } };
+            byte op = (byte)(Files ? 1 : 2); bool searching = false;
             if (Files) q["p"] = Folder;
-            hub.Ask((byte)(Files ? 1 : 2), q, (s, d) =>
+            // No computador, a galeria e a busca olham todas as pastas.
+            if (Pc && (!Files || Query.Length > 0)) { op = 7; searching = true; q = new Dictionary<string, object> { { "q", Query } }; if (!Files) q["m"] = 1; if (Query.Length > 0) note = "Procurando…"; }
+            hub.Ask(op, q, (s, d) =>
             {
                 if (turn != mine) return;
                 busy = false;
@@ -95,8 +116,8 @@ namespace Cometa
                 }
                 else
                 {
-                    if (Files) foreach (var e in g.e) e.p = Folder.Length == 0 ? e.n : Folder + "/" + e.n;
-                    note = g.e.Count == 0 && from == 0 ? "Nada por aqui." : "";
+                    if (Files && !searching) foreach (var e in g.e) e.p = Folder.Length == 0 ? e.n : Folder + "/" + e.n;
+                    note = g.e.Count == 0 && from == 0 ? (searching && Files ? "Nada encontrado." : "Nada por aqui.") : "";
                     more = g.o; Items.AddRange(g.e);
                 }
                 Invalidate();
@@ -113,7 +134,7 @@ namespace Cometa
         {
             Bitmap b;
             if (cache.TryGetValue(e.Path, out b)) return b;
-            if (Files && (e.Dir || !Pictures.Contains(System.IO.Path.GetExtension(e.n).ToLowerInvariant()))) return null;
+            if ((Files || Pc) && (e.Dir || !Pictures.Contains(System.IO.Path.GetExtension(e.n).ToLowerInvariant()))) return null;
             if (asked.Add(e.Path)) { waiting.Add(e); if (waiting.Count > 120) { asked.Remove(waiting[0].Path); waiting.RemoveAt(0); } Pump(); }
             return null;
         }
@@ -122,7 +143,7 @@ namespace Cometa
             while (flying < 6 && waiting.Count > 0)
             {
                 var e = waiting[waiting.Count - 1]; waiting.RemoveAt(waiting.Count - 1); flying++;
-                var q = new Dictionary<string, object> { { "p", e.Path }, { "i", e.i }, { "m", e.v == null ? 0 : 1 }, { "z", Files ? 96 : 256 } };
+                var q = new Dictionary<string, object> { { "p", e.Path }, { "i", e.i }, { "m", e.v == null ? 0 : 1 }, { "z", Rows ? 96 : 256 } };
                 hub.Ask(3, q, (s, d) =>
                 {
                     flying--; asked.Remove(e.Path);
@@ -158,19 +179,39 @@ namespace Cometa
             var g = e.Graphics; Look.Smooth(g); g.ScaleTransform(k, k);
             Look.Write(g, hub.Phone != null ? hub.Phone.Name : "", 15, Look.Text, true, new RectangleF(34, 3, W - 68, 24));
             Look.Dots(g, new PointF(Minus.X + Minus.Width / 2, Minus.Y + Minus.Height / 2));
+            if (find.Visible)
+            {
+                using (var p = Look.Round(new RectangleF(0, 36, W, 28), 14)) Look.Fill(g, p, Look.Lit);
+                Look.Device(g, "search", new PointF(18, 50), 14, Look.Gold);
+            }
             if (Files && Folder.Length > 0)
             {
                 Pill(g, Back, "‹ Voltar", false, true);
                 var parts = Folder.Split('/');
-                Look.Write(g, parts[parts.Length - 1], 13, Look.Gold, true, new RectangleF(84, 36, W - 168, 20));
+                Look.Write(g, parts[parts.Length - 1], 13, Look.Gold, true, new RectangleF(84, Back.Y + 2, W - 168, 20));
             }
             var area = Area; var state = g.Save(); g.SetClip(area, System.Drawing.Drawing2D.CombineMode.Intersect);
-            int first = Files ? (int)(scroll / 40) : (int)(scroll / (CellH + 2)) * Columns;
+            int first = Rows ? (int)(scroll / 40) : (int)(scroll / (CellH + 2)) * Columns;
             for (int i = Math.Max(0, first); i < Items.Count; i++)
             {
                 var r = Cell(i); if (r.Top > area.Bottom) break;
                 var it = Items[i]; bool on = selected.Contains(i); var picture = Thumb(it);
-                if (Files)
+                if (Pc)
+                {
+                    if (on) using (var p = Look.Round(r, 10)) Look.Fill(g, p, Look.A(0.25));
+                    var tile = new RectangleF(r.X + (r.Width - 76) / 2, r.Y + 6, 76, 76);
+                    using (var p = Look.Round(tile, 10))
+                    {
+                        Look.Fill(g, p, Look.Lit);
+                        if (picture != null) { var st = g.Save(); g.SetClip(p, System.Drawing.Drawing2D.CombineMode.Intersect); Fill(g, picture, tile); g.Restore(st); }
+                        else Look.Device(g, it.Dir ? "folder" : "file", new PointF(tile.X + 38, tile.Y + (it.Dir ? 38 : 32)), 34, Look.Gold);
+                    }
+                    var dot = System.IO.Path.GetExtension(it.n);
+                    if (picture == null && !it.Dir && dot.Length > 1 && dot.Length < 7) Look.Write(g, dot.Substring(1).ToUpperInvariant(), 10, Look.Soft, true, new RectangleF(tile.X, tile.Bottom - 20, tile.Width, 14));
+                    Look.Write(g, it.n, 11, Look.Text, false, new RectangleF(r.X + 3, r.Y + 85, r.Width - 6, 16));
+                    if (!it.Dir) Look.Write(g, Size_(it.s), 10, Look.Soft, false, new RectangleF(r.X + 3, r.Y + 101, r.Width - 6, 14));
+                }
+                else if (Files)
                 {
                     if (on) using (var p = Look.Round(r, 8)) Look.Fill(g, p, Look.A(0.22));
                     var ic = new RectangleF(8, r.Y + 6, 28, 28);
@@ -212,12 +253,6 @@ namespace Cometa
             }
             else if (hub.State == State.Done) Look.Write(g, hub.DoneB.Length == 0 ? hub.DoneA : hub.DoneA + " · " + hub.DoneB, 12, Look.Gold, true, new RectangleF(0, line, W, 20));
             else if (note != Gone) Look.Write(g, "Arraste para o computador ou solte aqui", 11, Look.Soft, false, new RectangleF(0, line, W, 18));
-            if (hub.Computer)
-            {
-                // De um computador só aparece a pasta Downloads.
-                if (Folder.Length == 0) Look.Write(g, "Downloads", 13, Look.Gold, true, new RectangleF(0, H - 36, W, 30));
-                return;
-            }
             var tabs = Tabs;
             using (var p = Look.Round(tabs, 17.5f)) Look.Stroke(g, p, Look.A(0.45), 1);
             float half = (tabs.Width - 8) / 2;
@@ -253,20 +288,23 @@ namespace Cometa
             }
             if (e.Button == MouseButtons.Right && Area.Contains(p)) { selected.Clear(); Invalidate(); Menu_(e.Location); return; }
             if (e.Button != MouseButtons.Left) return;
+            // No computador, a janela anda pela tela puxando a parte de cima.
+            if (Pc && p.Y < 34 && !Minus.Contains(p)) { movingFrom = MousePosition; windowAt = Parent.Location; return; }
             var tabs = Tabs;
             if (Minus.Contains(p)) ((PhoneForm)Parent).ShowMenu(Parent.PointToClient(PointToScreen(e.Location)));
             else if (Files && Folder.Length > 0 && Back.Contains(p)) { var cut = Folder.LastIndexOf('/'); Open(cut < 0 ? "" : Folder.Substring(0, cut)); }
             else if (hub.State == State.Busy && Stop.Contains(p)) hub.Cancel();
-            else if (!hub.Computer && tabs.Contains(p))
+            else if (tabs.Contains(p))
             {
                 bool files = p.X > tabs.X + tabs.Width / 2;
-                if (files && Files) Folder = "";
+                if (files && Files) { Folder = ""; Unfind(); }
                 Show(files);
             }
             else { selected.Clear(); Invalidate(); }
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (movingFrom != null) { movingFrom = null; ((PhoneForm)Parent).Remember(); }
             if (keepSelection && pressed >= 0 && e.Button == MouseButtons.Left) { selected.Clear(); selected.Add(pressed); Invalidate(); }
             pressed = -1;
         }
@@ -277,8 +315,10 @@ namespace Cometa
             var it = Items[i];
             if (it.Dir) Open(it.Path); else hub.Fetch(new[] { it.Path });
         }
+        Point? movingFrom; Point windowAt;
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (movingFrom != null && e.Button == MouseButtons.Left) { var now = MousePosition; Parent.Location = new Point(windowAt.X + now.X - movingFrom.Value.X, windowAt.Y + now.Y - movingFrom.Value.Y); return; }
             if (e.Button != MouseButtons.Left || pressed < 0) return;
             var d = SystemInformation.DragSize;
             if (Math.Abs(e.X - down.X) < d.Width && Math.Abs(e.Y - down.Y) < d.Height) return;

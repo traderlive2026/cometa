@@ -60,17 +60,18 @@ namespace Cometa
             if (!mine) Last = null;
             Link = k; Outgoing = mine; Lost = false; Turn++;
             var folder = root.Downloads;
+            var home = root.Personal;
             var targets = new List<FileTarget>();           // só a thread de leitura mexe
             var pulls = new Pulls(); Pulls = pulls;
             k.Poked = () => root.Post(() => { if (Link == k) Peek(); });
-            // Só outro computador vê a pasta Downloads; um celular nunca.
-            if (computer) k.Answer = (op, body) => Share.Answer(folder, op, body, items => k.Send(items));
+            // Só outro computador vê as pastas pessoais; um celular nunca.
+            if (computer) k.Answer = (op, body) => Share.Answer(home, op, body, items => k.Send(items));
             k.Create = (n, size, tag) =>
             {
                 // "=" na frente: é a volta de um arquivo editado lá, e toma o lugar do antigo.
                 if (tag != null && computer && (tag.StartsWith("/") || tag.StartsWith("=/")))
                 {
-                    var into = new FileTarget(Share.Resolve(folder, tag.TrimStart('=')), n, tag[0] == '='); targets.Add(into); return into;
+                    var into = new FileTarget(Share.Resolve(home, tag.TrimStart('=')), n, tag[0] == '='); targets.Add(into); return into;
                 }
                 if (tag != null) return pulls.Target(tag, n);
                 var t = new FileTarget(folder, n); targets.Add(t); return t;
@@ -88,7 +89,11 @@ namespace Cometa
                 if (!o.Sending) { pulls.BatchEnded(!o.Cancelled); saved = targets.Select(t => t.Final).Where(File.Exists).ToList(); targets.Clear(); }
                 root.Post(() => { if (Link == k) Finish(o, saved); });
             };
-            k.Closed = () => { pulls.FailAll(); root.Post(() => { if (Link == k) { Link = null; Lost = true; Set(State.Idle); } }); };
+            k.Closed = () => { pulls.FailAll(); root.Post(() => { if (Link == k) {
+                Link = null; Lost = true; Set(State.Idle);
+                // O outro fechou o Cometa ou a rede caiu: depois de 3 segundos sem voltar, a janela sai.
+                root.Later(3000, () => { if (Lost && !Closed && Link == null) Disconnect(); });
+            } }); };
             k.Start(); Set(State.Idle);
         }
 
