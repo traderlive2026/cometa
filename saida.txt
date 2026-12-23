@@ -1,0 +1,90 @@
+1.8M	saida/Cometa.app
+OK    nomes perigosos
+OK    aparelho novo é barrado
+codigo 155910
+OK    autorização dos dois lados
+OK    chave errada é barrada
+OK    envio terminou
+OK    todos gravados: 3
+OK    recebeu de volta
+OK    2 GB
+velocidade: 235 MB/s
+OK    cancelar
+OK    envia de novo depois de cancelar
+OK    arquivo ilegível não derruba os outros
+fechou educado=true
+cmp: /tmp/c/a.bin: No such file or directory
+celular: enviou 4 de 4
+recebendo em /Documentos/puxada.jpg
+celular: recebeu 1 de 1
+celular: fechou
+codigo 932852
+foto 1-pequeno (178.0, 306.0)
+foto 2-galeria (372.0, 640.0)
+foto 3-arquivos (372.0, 640.0)
+foto 4-pasta (372.0, 640.0)
+inexistente falha true
+pasta vazia true
+puxou arquivo true
+puxou pasta true
+foto 6-copiando (372.0, 640.0)
+foto 5-pequeno de novo (178.0, 306.0)
+achou ["Fire TV da sala/tv", "MacBook do escritório/mac", "PC da sala/pc", "POCO F5 Pro/cel", "Tablet/tab"]
+foto 7-por-perto (760.0, 475.0) aviso: 
+codigo 532538
+foto 8-enviado-ao-mac (760.0, 475.0) aviso: Enviado para MacBook do escritório
+codigo 785207
+celular conectado: Tablet janela aberta: false
+foto 9-tablet-conectado (178.0, 306.0)
+foto 10-pequena (560.0, 350.0) aviso: 
+fechada, procurando: 0
+--- android
+pronto
+codigo 785207 sjc20-av658-791c8e68-9a1c-4558-b34a-41d37e976085-72E43B837F0
+autorizados 1
+conectado
+android fechou educado=true
+/Users/runner/work/_temp/2a414794-e936-453a-bfd0-5258b401a0cf.sh: line 17:  4564 Terminated: 15          PORTA=47802 /tmp/peer /tmp/d /tmp/p/a.bin > /tmp/mac2.txt 2>&1  (wd: ~/work/cometa/cometa/test/jvm)
+--- outro mac
+porta 47802
+codigo 532538
+autorizado sjc20-av658-791c8e68-9a1c-4558-b34a-41d37e976085-72E43B837F0
+entrega de sjc20-av658-791c8e68-9a1c-4558-b34a-41d37e976085-72E43B837F0
+fim Outcome(sending: false, ok: 1, count: 1, cancelled: false)
+/tmp/d:
+total 4194880
+-rw-r--r--  1 runner  wheel           3 Dec 23 04:56 bom.txt
+-rw-r--r--  1 runner  wheel           3 Dec 23 04:56 depois.txt
+drwxr-xr-x  5 runner  wheel         160 Dec 23 04:56 enviados
+-rw-r--r--  1 runner  wheel  2147483648 Dec 23 04:56 grande.bin
+-rw-r--r--  1 runner  wheel       22505 Dec 23 04:56 puxada.jpg
+
+/tmp/par/mac:
+total 48
+-rw-r--r--  1 runner  wheel  22505 Dec 23 04:57 puxada.jpg
+/tmp/r
+/tmp/r/6-copiando.png
+/tmp/r/9-tablet-conectado.png
+/tmp/r/5-pequeno de novo.png
+/tmp/r/1-pequeno.png
+/tmp/r/7-por-perto.png
+/tmp/r/2-galeria.png
+/tmp/r/Docs
+/tmp/r/Docs/recibo.pdf
+/tmp/r/Docs/Contas
+/tmp/r/Docs/Contas/2026
+/tmp/r/Docs/Contas/2026/agua.txt
+/tmp/r/Docs/Contas/luz.txt
+/tmp/r/4-pasta.png
+/tmp/r/10-pequena.png
+/tmp/r/Vazia
+/tmp/r/8-enviado-ao-mac.png
+/tmp/r/3-arquivos.png
+/tmp/r/puxada.jpg
+/tmp/f/Documentos
+/tmp/f/Documentos/recibo.pdf
+/tmp/f/Documentos/puxada.jpg
+/tmp/f/Documentos/Contas
+/tmp/f/Documentos/Contas/2026
+/tmp/f/Documentos/Contas/2026/agua.txt
+/tmp/f/Documentos/Contas/luz.txt
