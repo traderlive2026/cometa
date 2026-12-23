@@ -364,6 +364,7 @@ namespace Cometa
                 };
                 third = make("c", 47803); fourth = make("d", 47804);
                 other.Personal = dirs[0]; third.Personal = dirs[1]; fourth.Personal = dirs[2];
+                other.Downloads = dirs[0]; third.Downloads = dirs[1]; fourth.Downloads = dirs[2];
                 var all = new[] { other, third, fourth };
                 for (int i = 0; i < 3; i++)
                     hub.Reach(new Nearby { Id = all[i].Store.Me, Name = "PC " + (i + 1), Kind = "pc", Hosts = new List<string> { "127.0.0.1" }, Port = all[i].Listener.Port, Browses = true },

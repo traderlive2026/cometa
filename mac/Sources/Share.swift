@@ -93,6 +93,7 @@ enum Share {
         let found = try FileManager.default.contentsOfDirectory(at: resolve(root, path), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
         var all: [(name: String, dir: Bool, size: Int, time: Int)] = found.compactMap { u in
             guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return nil }
+            if path.isEmpty && ["library", "appdata"].contains(u.lastPathComponent.lowercased()) { return nil }
             return (u.lastPathComponent, v.isDirectory == true, v.fileSize ?? 0, Int(v.contentModificationDate?.timeIntervalSince1970 ?? 0))
         }
         all.sort { $0.dir != $1.dir ? $0.dir : $0.name.localizedStandardCompare($1.name) == .orderedAscending }

@@ -53,7 +53,7 @@ namespace Cometa
 
         static Dictionary<string, object> List(string root, string path, int from)
         {
-            var all = new DirectoryInfo(Resolve(root, path)).GetFileSystemInfos().Where(f => !Hidden(f))
+            var all = new DirectoryInfo(Resolve(root, path)).GetFileSystemInfos().Where(f => !Hidden(f) && !(path.Length == 0 && (f.Name.Equals("AppData", StringComparison.OrdinalIgnoreCase) || f.Name.Equals("Library", StringComparison.OrdinalIgnoreCase))))
                 .OrderBy(f => f is DirectoryInfo ? 0 : 1).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             var e = new List<Dictionary<string, object>>(); int size = 0, i = Math.Max(0, from);
             // A resposta tem que caber em uma mensagem.
