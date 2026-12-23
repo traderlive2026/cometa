@@ -25,6 +25,9 @@ object Tv {
                     "enviar" -> { val d = ByteArray(2_000_000); link!!.send(listOf(Item(line.substringAfter(' ').replace('|', '\u0001'), d.size.toLong()) { d.inputStream() })) }
                     // O mesmo pedido que o computador faz para listar uma pasta.
                     "pedir" -> { val q = """{"p":"Download","o":0}""".toByteArray(); put.invoke(link, 8, java.nio.ByteBuffer.allocate(5 + q.size).putInt(++n).put(1).put(q).array()); println("pediu") }
+                    // Renomear (6) e apagar (5), como o computador pede: "op 6 {json}".
+                    "op" -> { val (_, op, json) = line.split(' ', limit = 3); val q = json.toByteArray()
+                        put.invoke(link, 8, java.nio.ByteBuffer.allocate(5 + q.size).putInt(++n).put(op.toByte()).put(q).array()); println("pediu") }
                     "sair" -> { link?.close(); Thread.sleep(300); System.exit(0) }
                 }
             }.onFailure { println("erro $it") }

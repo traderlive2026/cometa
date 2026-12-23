@@ -84,6 +84,16 @@ check('permissao dada', granted()); shot('08-liberado')
 cmd('pedir'); time.sleep(3); check('nao pede de novo', find('Liberar',1) is None)
 cmd('enviar |DCIM|foto.bin'); time.sleep(5)
 check('envio para a pasta aberta', 'foto.bin' in sh('shell','ls','/sdcard/DCIM'))
+# Mexer nos arquivos pelo computador: voltar um arquivo editado, renomear e apagar.
+def ls(p): return sh('shell',f'ls "{p}"').split('\n')
+bin_='/sdcard/Lixeira do Cometa'
+cmd('enviar =DCIM|foto.bin'); time.sleep(5)
+check('arquivo editado toma o lugar do antigo', 'foto.bin' in ls('/sdcard/DCIM') and 'foto (2).bin' not in ls('/sdcard/DCIM') and 'foto.bin' in ls(bin_))
+cmd('op 6 {"p":"DCIM/foto.bin","n":"renomeado.bin"}'); time.sleep(3)
+check('renomeia', 'renomeado.bin' in ls('/sdcard/DCIM') and 'foto.bin' not in ls('/sdcard/DCIM'))
+cmd('op 5 {"p":["DCIM/renomeado.bin","","..",".."]}'); time.sleep(3)
+check('apagar leva para a lixeira', 'renomeado.bin' not in ls('/sdcard/DCIM') and 'renomeado.bin' in ls(bin_))
+check('nunca apaga o armazenamento inteiro', 'DCIM' in ls('/sdcard') and 'Download' in ls('/sdcard'))
 # Segurar 2 segundos o aparelho conectado mostra as informações; toque curto não.
 sh('shell','input','keyevent','HOME'); time.sleep(1); open_app()
 c=find('Informações do aparelho',8); check('desenho do aparelho conectado na tela', c is not None)
