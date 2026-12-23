@@ -139,7 +139,7 @@ namespace Cometa
         /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
         public string PhoneKind
         {
-            get { return Phone == null ? "cel" : (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(Phone.Id), null) as string) ?? "cel"; }
+            get { return Phone == null ? "cel" : (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Cometa\Tipos", B.Hex(Phone.Id), null) as string) ?? (System.Text.RegularExpressions.Regex.IsMatch(Phone.Name, @"\bTV\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "tv" : "cel"); }
         }
         static void Remember(byte[] id, string kind)
         {

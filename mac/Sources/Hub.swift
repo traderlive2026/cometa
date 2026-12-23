@@ -46,7 +46,10 @@ final class Hub {
     var peek: () -> Void = {}
 
     /// O tipo de cada aparelho ("cel", "tab" ou "tv"), aprendido na busca, para desenhar o ícone certo.
-    var phoneKind: String { phone.flatMap { UserDefaults.standard.string(forKey: "tipo." + $0.id.base64EncodedString()) } ?? "cel" }
+    var phoneKind: String { guard let p = phone else { return "cel" }
+        // Quando é o aparelho que chama, o tipo ainda não é conhecido: o nome da TV diz o que ela é.
+        return UserDefaults.standard.string(forKey: "tipo." + p.id.base64EncodedString())
+            ?? (p.name.uppercased().split(whereSeparator: { !$0.isLetter }).contains("TV") ? "tv" : "cel") }
 
     func start() {
         guard let l = Listener(preferred: 47800) else { return }
