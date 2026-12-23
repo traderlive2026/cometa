@@ -1,0 +1,9 @@
+name: Sonda
+on: { push: { branches: [sonda] } }
+jobs:
+  s:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 3
+    steps:
+      - run: sw_vers
