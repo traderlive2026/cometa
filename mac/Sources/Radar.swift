@@ -195,6 +195,9 @@ final class RadarView: NSView {
 
         let edge = NSBezierPath(roundedRect: b, xRadius: 26, yRadius: 26)
         edge.lineWidth = 3; Look.gold.withAlphaComponent(0.55).setStroke(); edge.stroke()
+        // Três pontinhos: fechar e outras opções.
+        Look.gold.setFill()
+        for i in -1...1 { NSBezierPath(ovalIn: NSRect(x: 950 + CGFloat(i * 10) - 3, y: 37, width: 6, height: 6)).fill() }
         // Por aqui se puxa para aumentar ou diminuir.
         let grip = NSBezierPath(); grip.appendArc(withCenter: NSPoint(x: b.maxX - 30, y: b.maxY - 30), radius: 19, startAngle: 18, endAngle: 72)
         grip.lineWidth = 3; grip.lineCapStyle = .round; Look.gold.setStroke(); grip.stroke()
@@ -231,11 +234,22 @@ final class RadarView: NSView {
     // MARK: Mouse
 
     private var pulling: (NSRect, NSPoint)?
+    private func options() -> NSMenu {
+        let m = NSMenu()
+        for (title, action) in [("Buscar de novo", #selector(again)), ("Informações deste Mac", #selector(mine)), ("Fechar", #selector(shut))] {
+            m.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        return m
+    }
+    @objc private func again() { wake() }
+    @objc private func mine() { card = details(nil) }
+    @objc private func shut() { escape() }
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil), q = logical(p)
         if card != nil { card = nil; return }
         if e.modifierFlags.contains(.control) { inspect(p); return }
         if q.x > 945 && q.y > 570, let w = window { pulling = (w.frame, NSEvent.mouseLocation) }
+        else if abs(q.x - 950) < 28 && abs(q.y - 40) < 22 { NSMenu.popUpContextMenu(options(), with: e, for: self) }
         else if let d = device(p) { tap(d) }
         else if paused { wake() }
         else { window?.performDrag(with: e) }
@@ -268,7 +282,7 @@ final class RadarView: NSView {
     }
 }
 
-/// A janela: abre pelo menu, fecha ao clicar fora, e só procura enquanto está aberta.
+/// A janela: abre pelo menu, fica até a pessoa fechar, e só procura enquanto está aberta.
 final class Radar {
     final class Panel: NSPanel {
         override var canBecomeKey: Bool { true }
@@ -289,7 +303,7 @@ final class Radar {
         view.autoresizingMask = [.width, .height]; p.contentView = view
         return p
     }()
-    private var monitor: Any?
+    private var shown = false
     private var rest: Timer?, clear: Timer?
 
     init(_ h: Hub) {
@@ -306,7 +320,7 @@ final class Radar {
         view.escape = { [weak self] in self?.close() }
     }
 
-    var isOpen: Bool { monitor != nil }
+    var isOpen: Bool { shown }
 
     func open() {
         let s = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
@@ -315,19 +329,10 @@ final class Radar {
         panel.setFrameOrigin(NSPoint(x: s.midX - panel.frame.width / 2, y: s.midY - panel.frame.height / 2))
         panel.makeKeyAndOrderFront(nil); panel.makeFirstResponder(view)
         view.note = ""; view.card = nil; look()
-        guard monitor == nil else { return }
-        // Fecha no clique fora. Arrastar um arquivo de outra janela até aqui não é clique.
-        var from: NSPoint?
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] e in
-            let p = NSEvent.mouseLocation
-            if e.type == .leftMouseDown { from = p }
-            else if e.type == .rightMouseDown { self?.close() }
-            else if let a = from, hypot(a.x - p.x, a.y - p.y) < 5 { self?.close() }
-        }
+        shown = true
     }
     func close() {
-        if let m = monitor { NSEvent.removeMonitor(m) }
-        monitor = nil; rest?.invalidate(); clear?.invalidate(); search.stop(); view.devices = []; panel.orderOut(nil)
+        shown = false; rest?.invalidate(); clear?.invalidate(); search.stop(); view.devices = []; panel.orderOut(nil)
     }
 
     /// Sem achar ninguém em 5 minutos, para de procurar.
@@ -354,11 +359,8 @@ final class Radar {
         if o.runModal() == .OK { go(d, o.urls) }
     }
     private func go(_ d: Nearby, _ files: [URL]) {
-        let delivery = d.computer && (!files.isEmpty || !d.browses)
-        hub.reach(d, files: files, say: { [weak self] t in self?.say(t) }) { [weak self] ok in
-            // Celular conectado: sai da frente para ele aparecer.
-            if ok && !delivery { self?.close() }
-        }
+        // A tela continua aberta: só a pessoa fecha.
+        hub.reach(d, files: files, say: { [weak self] t in self?.say(t) }) { _ in }
     }
     private func say(_ t: String) {
         view.note = t; clear?.invalidate()

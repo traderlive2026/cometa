@@ -83,6 +83,8 @@ namespace Cometa
     {
         public readonly float K;   // escala da tela (125%, 150%…)
         protected float Radius = 28;
+        /// Raio do recorte dos cantos, em pontos da tela: tem que acompanhar a borda desenhada.
+        protected virtual float Corner { get { return Radius * K; } }
         public Floating()
         {
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) K = g.DpiX / 96f;
@@ -96,7 +98,7 @@ namespace Cometa
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            using (var p = Look.Round(new RectangleF(0, 0, Width, Height), Radius * K)) Region = new Region(p);
+            using (var p = Look.Round(new RectangleF(0, 0, Width, Height), Corner)) Region = new Region(p);
             Invalidate();
         }
     }

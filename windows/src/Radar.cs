@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace Cometa
 {
     /// Os aparelhos por perto. Desenhada em 1000 x 625 e ampliada ou reduzida inteira.
-    /// Fecha ao clicar fora, e só procura enquanto está aberta.
+    /// Fica na tela até a pessoa fechar (três pontinhos), e só procura enquanto está aberta.
     class Radar : Floating
     {
         const float BaseW = 1000, BaseH = 625;
@@ -18,7 +18,7 @@ namespace Cometa
         /// Cartão com as informações de um aparelho (botão direito); nulo = fechado.
         public List<string> Card;
         bool paused; string hot;
-        readonly System.Windows.Forms.Timer rest = new System.Windows.Forms.Timer { Interval = 300000 }, clear = new System.Windows.Forms.Timer { Interval = 8000 }, watch = new System.Windows.Forms.Timer { Interval = 80 };
+        readonly System.Windows.Forms.Timer rest = new System.Windows.Forms.Timer { Interval = 300000 }, clear = new System.Windows.Forms.Timer { Interval = 8000 };
         static readonly PointF[] Spots = {
             new PointF(230, 215), new PointF(770, 215), new PointF(185, 405), new PointF(815, 405),
             new PointF(500, 485), new PointF(85, 290), new PointF(915, 290), new PointF(335, 510), new PointF(665, 510) };
@@ -29,16 +29,16 @@ namespace Cometa
             // Sem achar ninguém em 5 minutos, para de procurar.
             rest.Tick += (s, e) => { rest.Stop(); hub.Mdns.Stop(); paused = true; Invalidate(); };
             clear.Tick += (s, e) => { clear.Stop(); Note = ""; Invalidate(); };
-            watch.Tick += (s, e) => Watch();
         }
 
         public void Open()
         {
             var s = Screen.PrimaryScreen.WorkingArea;
             float w; if (!float.TryParse(Settings.Get("larguraRadar"), out w)) w = 760 * K;
-            SizeTo(w, s);
-            Location = new Point(s.Left + (s.Width - Width) / 2, s.Top + (s.Height - Height) / 2);
-            Note = ""; Card = null; Show(); Activate(); Look_();
+            if (!Visible) SizeTo(w, s);
+            // Já aberta, fica onde a pessoa deixou.
+            if (!Visible) Location = new Point(s.Left + (s.Width - Width) / 2, s.Top + (s.Height - Height) / 2);
+            Note = ""; Card = null; if (!Visible) { Show(); Look_(); } Activate(); Invalidate();
         }
         void SizeTo(float width, Rectangle s)
         {
@@ -47,7 +47,7 @@ namespace Cometa
         }
         public void Shut()
         {
-            rest.Stop(); clear.Stop(); watch.Stop(); if (hub.Mdns != null) hub.Mdns.Stop();
+            rest.Stop(); clear.Stop(); if (hub.Mdns != null) hub.Mdns.Stop();
             Devices = new List<Nearby>(); Hide();
         }
         void Look_()
@@ -63,29 +63,32 @@ namespace Cometa
             hub.Mdns.Look(); rest.Start(); Invalidate();
         }
 
-        // MARK: Fechar ao clicar fora (arrastar um arquivo de outra janela até aqui não é clique)
+        /// O recorte dos cantos acompanha o tamanho, como o desenho.
+        protected override float Corner { get { return Radius * Width / BaseW; } }
 
-        bool choosing, wasDown; Point from;
-        protected override void OnDeactivate(EventArgs e)
+        // MARK: Três pontinhos
+
+        static readonly PointF Dots = new PointF(BaseW - 50, 40);
+        public ContextMenuStrip Options()
         {
-            base.OnDeactivate(e);
-            if (!Visible || choosing) return;
-            wasDown = MouseButtons != MouseButtons.None; from = MousePosition;
-            BeginInvoke((Action)(() =>
+            var m = new ContextMenuStrip();
+            m.Items.Add("Buscar de novo", null, (s, e) => { Shut(); Open(); });
+            m.Items.Add("Informações deste computador", null, (s, e) => { Card = Mine(); Invalidate(); });
+            m.Items.Add("Mostrar recebidos", null, (s, e) => hub.ShowReceived());
+            var front = (ToolStripMenuItem)m.Items.Add("Sempre na frente", null, (s, e) => { TopMost = !TopMost; });
+            front.Checked = TopMost;
+            foreach (var session in hub.Sessions.ToArray())
             {
-                if (!Visible || Form.ActiveForm != null) return;   // um aviso do próprio Cometa
-                if (wasDown) watch.Start(); else Shut();
-            }));
+                var h = session;
+                m.Items.Add("Desconectar " + h.Phone.Name, null, (s, e) => h.Disconnect());
+            }
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Fechar", null, (s, e) => Shut());
+            return m;
         }
-        protected override void OnActivated(EventArgs e) { base.OnActivated(e); watch.Stop(); }
-        /// Só roda com o botão apertado fora daqui: soltou sem andar, foi um clique; andou, é um arraste.
-        void Watch()
-        {
-            bool down = MouseButtons != MouseButtons.None; var p = MousePosition;
-            if (down && !wasDown) from = p;
-            if (!down && wasDown && !Bounds.Contains(p) && Math.Abs(p.X - from.X) < 6 && Math.Abs(p.Y - from.Y) < 6) Shut();
-            wasDown = down;
-        }
+        List<string> Mine() { return new List<string> { "Nome: " + hub.Name, "Este computador", "IP: " + string.Join(", ", Mdns.Addresses().ToArray()), "Porta: " + hub.Listener.Port, "Cometa: " + Build.Version }; }
+        bool OnDots(Point p) { return Math.Abs(p.X / Z - Dots.X) < 28 && Math.Abs(p.Y / Z - Dots.Y) < 22; }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Escape) return;
@@ -131,6 +134,7 @@ namespace Cometa
             if (line.Length == 0 && paused) line = "Busca pausada. Clique para buscar de novo.";
             else if (line.Length == 0 && Devices.Count == 0) line = "Abra o Cometa no outro aparelho, no mesmo Wi-Fi.";
             Look.Write(g, line, 14, paused || Note.Length > 0 ? Look.Gold : Look.Soft, false, new RectangleF(40, 576, 920, 24));
+            Look.Dots(g, Dots);
             using (var edge = Look.Round(new RectangleF(2, 2, BaseW - 4, BaseH - 4), 26)) Look.Stroke(g, edge, Look.A(0.55), 3);
             // Por aqui se puxa para aumentar ou diminuir.
             using (var p = new Pen(Look.Gold, 3) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(p, BaseW - 51, BaseH - 51, 38, 38, 18, 54);
@@ -149,7 +153,7 @@ namespace Cometa
             var d = Device(at); float x = at.X / Z, y = at.Y / Z;
             if (d != null) Card = hub.Info(d);
             else if (Math.Pow(x - 500, 2) + Math.Pow(y - 330, 2) < 62 * 62)
-                Card = new List<string> { "Nome: " + hub.Name, "Este computador", "IP: " + string.Join(", ", Mdns.Addresses().ToArray()), "Porta: " + hub.Listener.Port, "Cometa: " + Build.Version };
+                Card = Mine();
             Invalidate();
         }
         void Disc(Graphics g, PointF c, float r, string icon, string name, bool strong, bool lit, Color? tint = null, float width = 1.5f)
@@ -169,6 +173,7 @@ namespace Cometa
             if (Card != null) { Card = null; Invalidate(); return; }
             if (e.Button == MouseButtons.Right) { Details(e.Location); return; }
             if (e.Button != MouseButtons.Left) return;
+            if (OnDots(e.Location)) { Options().Show(this, e.Location); return; }
             float x = e.X / Z, y = e.Y / Z;
             var d = Device(e.Location);
             if (x > 945 && y > 570) { pulling = MousePosition; startW = Width; }
@@ -181,7 +186,7 @@ namespace Cometa
             if (pulling != null)
                 SizeTo(Math.Max(startW + MousePosition.X - pulling.Value.X, startW + (MousePosition.Y - pulling.Value.Y) * 1.6f), Screen.FromControl(this).WorkingArea);
             else if (moving != null) Location = new Point(MousePosition.X - moving.Value.X, MousePosition.Y - moving.Value.Y);
-            else Cursor = e.X / Z > 945 && e.Y / Z > 570 ? Cursors.SizeNWSE : Device(e.Location) != null ? Cursors.Hand : Cursors.Default;
+            else Cursor = e.X / Z > 945 && e.Y / Z > 570 ? Cursors.SizeNWSE : OnDots(e.Location) ? Cursors.Hand : Device(e.Location) != null ? Cursors.Hand : Cursors.Default;
         }
         protected override void OnMouseUp(MouseEventArgs e)
         {
@@ -192,23 +197,19 @@ namespace Cometa
         void Tapped(Nearby d)
         {
             if (!d.Computer || d.Browses) { Go(d, new List<string>()); return; }
-            // Em um computador com Cometa antigo, o clique serve para escolher o que enviar.
-            using (var o = new OpenFileDialog { Multiselect = true, Title = "Enviar para " + d.Name })
+            // Computador com Cometa antigo não mostra a pasta dele: avisa, em vez de abrir a pasta daqui sem explicar.
+            var m = new ContextMenuStrip();
+            m.Items.Add("O Cometa de " + d.Name + " é antigo: atualize lá para ver a pasta dele").Enabled = false;
+            m.Items.Add("Só enviar arquivos para ele…", null, (s, e) =>
             {
-                choosing = true;
-                var r = o.ShowDialog(this);
-                choosing = false;
-                if (r == DialogResult.OK) Go(d, o.FileNames.ToList());
-            }
+                using (var o = new OpenFileDialog { Multiselect = true, Title = "Enviar para " + d.Name })
+                    if (o.ShowDialog() == DialogResult.OK) Go(d, o.FileNames.ToList());
+            });
+            m.Show(Cursor.Position);
         }
         public void Go(Nearby d, List<string> files)
         {
-            bool delivery = d.Computer && (files.Count > 0 || !d.Browses);
-            hub.Reach(d, files, Say, ok =>
-            {
-                // Celular conectado: sai da frente para ele aparecer.
-                if (ok && !delivery) Shut();
-            });
+            hub.Reach(d, files, Say, ok => { });
         }
         void Say(string t) { Note = t; clear.Stop(); clear.Start(); Invalidate(); }
 
@@ -221,7 +222,7 @@ namespace Cometa
             var now = d == null ? null : B.Hex(d.Id);
             if (now != hot) { hot = now; Invalidate(); }
         }
-        protected override void OnDragEnter(DragEventArgs e) { watch.Stop(); Over(e); }
+        protected override void OnDragEnter(DragEventArgs e) { Over(e); }
         protected override void OnDragOver(DragEventArgs e) { Over(e); }
         protected override void OnDragLeave(EventArgs e) { hot = null; Invalidate(); }
         protected override void OnDragDrop(DragEventArgs e)

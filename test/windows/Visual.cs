@@ -133,7 +133,25 @@ namespace Cometa
                 Shot(tray.Windows[hub.Sessions.Last()], "9-tablet-conectado");
                 radar.Open(); radar.Size = new Size((int)(560 * radar.K), (int)(350 * radar.K));
             });
-            After(4000, () => { Shot(radar, "10-pequena"); radar.Shut(); });
+            After(4000, () =>
+            {
+                Shot(radar, "10-pequena");
+                // O recorte dos cantos tem que acompanhar o tamanho: o meio do canto continua dentro da janela.
+                foreach (var w in new[] { 520, 760, 900 })
+                {
+                    radar.Size = new Size((int)(w * radar.K), (int)(w * radar.K / 1.6f));
+                    float z = radar.Width / 1000f; var p = (int)Math.Ceiling(28 * z - 26 * z * 0.707f);
+                    Check("cantos inteiros na largura " + w, radar.Region.IsVisible(p, p) && radar.Region.IsVisible(radar.Width - p - 1, radar.Height - p - 1));
+                }
+                var items = radar.Options().Items.OfType<ToolStripMenuItem>().Select(x => x.Text).ToList();
+                Say("menu da busca: " + string.Join(", ", items.ToArray()));
+                Check("tres pontinhos tem fechar e desconectar", items.Contains("Fechar") && items.Any(x => x.StartsWith("Desconectar ")));
+                Check("continua aberta depois de conectar", radar.Visible);
+                var other_ = new Form(); other_.Show(); other_.Activate(); Application.DoEvents();
+                Check("continua aberta ao clicar em outra janela", radar.Visible); other_.Close();
+                radar.Options().Items.OfType<ToolStripMenuItem>().Last().PerformClick();
+                Check("fechar pelos tres pontinhos", !radar.Visible);
+            });
 
             // Dois computadores: o outro mostra a pasta Downloads dele, e a janelinha só sai quando a pessoa fecha.
             var shared = Path.Combine(temp, "downloads-do-outro");
@@ -341,6 +359,7 @@ namespace Cometa
                 Say("telas: " + string.Join(" ", wins.Select(f => f.Bounds.ToString())) + " area " + Screen.PrimaryScreen.WorkingArea);
                 Check("as tres nao se cobrem", wins.All(a => wins.All(b => a == b || !a.Bounds.IntersectsWith(b.Bounds))));
                 Check("cada uma mostra os seus arquivos", Enumerable.Range(0, 3).All(i => tray.Windows[tri(i)].Browser.Items.Any(x => x.n == "do-" + i + ".txt")));
+                radar.Shut();
                 var screen = Screen.PrimaryScreen.Bounds;
                 try { using (var b = new Bitmap(screen.Width, screen.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(Path.Combine(output, "17-tres-telas.png"), ImageFormat.Png); } }
                 catch (Exception x) { Say("sem foto da tela " + x.Message); }
