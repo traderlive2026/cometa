@@ -1,0 +1,55 @@
+android 11
+Performing Streamed Install
+Success
+OK   pacote de TV instala por cima do comum
+OK   mira o Android 10
+OK   permissao ainda nao dada
+  computador: codigo 297417
+OK   codigo
+OK   apareceu É igual, autorizar
+OK   controle remoto alcança É igual, autorizar
+  computador: autorizado true
+OK   autorizado
+  computador: ligado
+OK   ligado
+  computador: enviou 1 de 1
+OK   envio para Downloads
+OK   arquivo esta em Download
+OK   apareceu Arquivos
+OK   controle remoto alcança Arquivos
+OK   lista mostra o arquivo
+OK   apareceu Fechar
+OK   controle remoto alcança Fechar
+  computador: pediu
+OK   TV pede para liberar
+OK   Liberar ja comeca escolhido
+OK   apareceu .*permission_allow_button|Allow|Permitir
+OK   controle remoto alcança .*permission_allow_button|Allow|Permitir
+OK   permissao dada
+  computador: pediu
+OK   nao pede de novo
+  computador: enviou 1 de 1
+OK   envio para a pasta aberta
+  computador: enviou 1 de 1
+OK   arquivo editado toma o lugar do antigo
+  computador: pediu
+OK   renomeia
+  computador: pediu
+OK   apagar leva para a lixeira
+OK   nunca apaga o armazenamento inteiro
+OK   desenho do aparelho conectado na tela
+OK   toque curto nao abre informacoes
+OK   segurar mostra o IP
+OK   apareceu Fechar
+OK   controle remoto alcança Fechar
+  computador: fechou
+OK   continua liberado depois de fechar
+OK   continua liberado depois de reiniciar a TV
+OK   apareceu Mais opções
+OK   controle remoto alcança Mais opções
+OK   apareceu Acesso do computador aos arquivos
+OK   controle remoto alcança Acesso do computador aos arquivos
+OK   nao pergunta de novo depois de liberado
+OK   sem queda
+
+FALHAS: nenhuma
