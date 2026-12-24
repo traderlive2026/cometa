@@ -1,0 +1,357 @@
+src\Phone.cs(219,14): warning CS0108: 'Cometa.PhoneForm.Corner(System.Drawing.Point)' hides inherited member 'Cometa.Floating.Corner'. Use the new keyword if hiding was intended.
+src\Look.cs(88,33): (Location of symbol related to previous warning)
+src\Phone.cs(219,14): warning CS0108: 'Cometa.PhoneForm.Corner(System.Drawing.Point)' hides inherited member 'Cometa.Floating.Corner'. Use the new keyword if hiding was intended.
+src\Look.cs(88,33): (Location of symbol related to previous warning)
+
+Name       Length
+----       ------
+Cometa.exe 208896
+
+
+porta 47800
+codigo 556384 POCO F5 Pro
+autorizado True
+foto 1-pequeno 178x306
+foto 2-galeria 372x640
+foto 3-arquivos 372x640
+foto 4-pasta 372x640
+itens 40
+inexistente falha True
+pasta vazia True
+puxou arquivo True
+puxou pasta True
+arrastar: itens 1
+arrastar: copiou OK 22359 bytes
+foto 5-enviado 372x640
+foto 6-pequeno de novo 178x306
+achou runnervm8z2it/pc/47802, Tablet/tab/47801
+foto 7-por-perto 760x475
+codigo 853123 runnervm8z2it
+outro pc: codigo 853123 runnervm8z2it
+autorizado True
+aviso: Enviado para runnervm8z2it
+foto 8-enviado-ao-pc 760x475
+recebido em downloads: 1
+codigo 325053 Tablet
+autorizado True
+conectados: POCO F5 Pro, Tablet
+OK    celular e tablet ao mesmo tempo, uma janelinha cada
+OK    uma nao cobre a outra
+foto 9-tablet-conectado 178x306
+foto 10-pequena 560x350
+OK    cantos inteiros na largura 520
+OK    cantos inteiros na largura 760
+OK    cantos inteiros na largura 900
+menu da busca: Buscar de novo, Informações deste computador, Mostrar recebidos, Sempre na frente, Desconectar POCO F5 Pro, Desconectar Tablet, Fechar
+OK    tres pontinhos tem fechar e desconectar
+OK    continua aberta depois de conectar
+OK    continua aberta ao clicar em outra janela
+OK    fechar pelos tres pontinhos
+OK    ja visto aparece na hora (1 ms)
+OK    aparece
+OK    um segundo e meio depois de cair ainda esta la
+OK    depois some
+OK    o outro computador avisa que deixa ver a pasta
+OK    botao direito mostra IP
+cartao: Nome: runnervm8z2it | Tipo: Computador Windows | IP: 172.21.176.1, 10.1.0.109 | Porta: 47802 | Sistema: Windows 11 | Cometa: 0.8.1 | Autorizado: sim | Código: f15fc34d
+foto 11-informacoes 760x475
+OK    ligou no computador
+OK    janela do computador na tela
+galeria: praia.jpg
+OK    a galeria mostra as fotos
+foto 12a-galeria-pc 760x520
+lista: Documents, Fotos, grande.bin, praia.jpg, relatorio de dezembro.txt
+OK    mostra as pastas do outro, sem ocultos nem as do sistema
+foto 12-computador 760x520
+OK    nao lista acima da pasta
+OK    pasta do sistema nao abre
+OK    nao sai da pasta (..)
+OK    nao sai da pasta (../..)
+OK    nao sai da pasta (barra invertida)
+OK    nao aceita caminho completo
+OK    puxou um arquivo do outro computador
+OK    puxou 20 MB
+OK    puxou uma pasta
+foto 13-miniatura 760x520
+foto 13b-subpasta 760x520
+OK    abriu a subpasta
+OK    baixar vai para os meus Downloads
+OK    soltar na subpasta grava nela
+OK    soltar na janela grava em Downloads do outro
+busca: Fotos/dentro.txt
+OK    a busca acha dentro das pastas
+foto 13c-busca 760x520
+OK    a busca nao entra na pasta do sistema
+OK    sem recorte serrilhado na janela do computador
+OK    a janela muda de lugar e de tamanho
+foto 13d-grande 900x560
+foto 13e-lista 900x560
+foto 13f-miniaturas 900x560
+OK    troca o modo de exibir
+OK    logo que cai a janela ainda esta la
+OK    o outro fechou: a janela some sozinha
+OK    ligou de novo pelo radar
+OK    renomear no outro
+OK    apagar pergunta antes, e 'nao' nao apaga
+OK    apagar arquivo e pasta no outro
+OK    nao apaga pasta principal
+OK    nao apaga fora da pasta nem a propria pasta
+OK    renomear nao sai da pasta
+OK    renomear nao passa por cima de outro
+OK    o que estava protegido continua
+OK    editar aqui grava la
+OK    copiar e colar em outra pasta
+foto 16-arquivos-do-outro 760x520
+OK    fechar tira a janelinha
+OK    o outro percebe que fechou
+OK    clique ao mesmo tempo 1
+OK    lista depois do clique duplo 1
+OK    clique ao mesmo tempo 2
+OK    lista depois do clique duplo 2
+OK    clique ao mesmo tempo 3
+OK    lista depois do clique duplo 3
+OK    clique ao mesmo tempo 4
+OK    lista depois do clique duplo 4
+OK    clique ao mesmo tempo 5
+OK    lista depois do clique duplo 5
+ligou True
+codigo 410825 runnervm8z2it
+codigo 792734 runnervm8z2it
+autorizado True
+autorizado True
+ligou True
+ligou True
+OK    tres aparelhos ao mesmo tempo, tres telas
+telas: {X=4,Y=368,Width=504,Height=352} {X=516,Y=368,Width=504,Height=352} {X=516,Y=8,Width=504,Height=352} area {X=0,Y=0,Width=1024,Height=720}
+OK    as tres nao se cobrem
+OK    cada uma mostra os seus arquivos
+OK    apaga no terceiro
+OK    arquivo passou do primeiro para o segundo
+OK    so o terceiro perdeu o arquivo
+OK    fechar uma deixa as outras ligadas
+atualizacao: consultou True nova nenhuma
+FIM
+--- celular
+celular: enviou 4 de 4
+celular: enviou 1 de 1
+recebendo em \Documentos\puxada.jpg
+celular: recebeu 1 de 1
+celular: fechou
+--- android
+pronto
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+codigo 325053 runnervm8z2it
+autorizados 1
+conectado
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+android fechou educado=true
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+java.io.EOFException
+--- tv
+outro mDNS viu: Fire TV da sala 9 b'tv'
+outro mDNS viu: runnervm8z2it 47800 b'pc'
+outro mDNS viu: Tablet 47801 b'tab'
+/c/r
+/c/r/1-pequeno.png
+/c/r/10-pequena.png
+/c/r/11-informacoes.png
+/c/r/12-computador.png
+/c/r/12a-galeria-pc.png
+/c/r/13-miniatura.png
+/c/r/13b-subpasta.png
+/c/r/13c-busca.png
+/c/r/13d-grande.png
+/c/r/13e-lista.png
+/c/r/13f-miniaturas.png
+/c/r/16-arquivos-do-outro.png
+/c/r/17-tres-telas.png
+/c/r/2-galeria.png
+/c/r/3-arquivos.png
+/c/r/4-pasta.png
+/c/r/5-enviado.png
+/c/r/6-pequeno de novo.png
+/c/r/7-por-perto.png
+/c/r/8-enviado-ao-pc.png
+/c/r/9-tablet-conectado.png
+/c/r/Docs
+/c/r/Docs/Contas
+/c/r/Docs/Contas/2026
+/c/r/Docs/Contas/2026/agua.txt
+/c/r/Docs/Contas/luz.txt
+/c/r/Docs/recibo.pdf
+/c/r/FotosDoOutro
+/c/r/FotosDoOutro/dentro.txt
+/c/r/grande.bin
+/c/r/puxada.jpg
+/c/r/relatorio.txt
+/c/r/Vazia
+/c/f/Documentos
+/c/f/Documentos/Contas
+/c/f/Documentos/Contas/2026
+/c/f/Documentos/Contas/2026/agua.txt
+/c/f/Documentos/Contas/luz.txt
+/c/f/Documentos/puxada.jpg
+/c/f/Documentos/recibo.pdf
+find: '/c/tmp/par': No such file or directory
+SUCCESS: The process "java.exe" with PID 8036 has been terminated.
+SUCCESS: The process "java.exe" with PID 6540 has been terminated.
+SUCCESS: The process "java.exe" with PID 6872 has been terminated.
+SUCCESS: The process "python.exe" with PID 6772 has been terminated.
+--- instalar
+
+
+Path : C:\Users\runneradmin\AppData\Local\Cometa\Cometa.exe
+MB   : 29
+CPU  : 0.25
+
+
+
+C:\Users\runneradmin\AppData\Local/Cometa:
+Cometa.exe
+Celular (Cometa).lnk
+Cometa.lnk
+segunda abertura saiu 0
+1
+SUCCESS: The process "Cometa.exe" with PID 4712 has been terminated.
