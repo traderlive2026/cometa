@@ -31,6 +31,7 @@ namespace Cometa
             Radius = 30;
             Size = Scale(SmallW, SmallH);
         }
+        protected override bool Native { get { return hub.Computer; } }
         /// Aparece sem tirar o teclado do programa em uso.
         protected override bool ShowWithoutActivation { get { return true; } }
         new Size Scale(float w, float h) { return new Size((int)Math.Round(w * K), (int)Math.Round(h * K)); }
@@ -121,7 +122,10 @@ namespace Cometa
             if (hub.Computer)
             {
                 // Só a tela: cantos redondos e um aro dourado.
-                using (var shape = Look.Round(new RectangleF(1, 1, w - 2, h - 2), Radius - 2)) { using (var dark = new SolidBrush(Look.Dark)) g.FillPath(dark, shape); Look.Stroke(g, shape, Look.A(hot ? 1 : 0.7), hot ? 2.5f : 1.4f); }
+                g.Clear(Look.Dark);
+                // No Windows 11 a borda é desenhada pelo sistema; aqui só o realce de quando se solta um arquivo.
+                if (hot || !Round11)
+                    using (var shape = Look.Round(new RectangleF(1.5f, 1.5f, w - 3, h - 3), Round11 ? 7 : 1)) Look.Stroke(g, shape, Look.A(hot ? 1 : 0.7), hot ? 2.5f : 1.4f);
                 return;
             }
             var body = new RectangleF(14, 14, w - 28, h - (Tv ? 38 : 28));
@@ -260,6 +264,7 @@ namespace Cometa
             menu.Items.Clear();
             if (hub.State == State.Busy) menu.Items.Add("Cancelar envio", null, (s, e) => hub.Cancel());
             if (hub.CanReconnect) menu.Items.Add("Reconectar", null, (s, e) => hub.Reconnect(t => { }));
+            if (hub.Computer) Browser.AddViews(menu.Items);
             if (!hub.Computer) menu.Items.Add(Big ? "Deixar pequeno" : "Ver fotos e arquivos", null, (s, e) => Toggle());
             menu.Items.Add("Mostrar recebidos", null, (s, e) => hub.ShowReceived());
             menu.Items.Add("Informações do aparelho", null, (s, e) => MessageBox.Show(this, string.Join("\n", hub.ConnectedInfo().ToArray()), "Informações do aparelho"));

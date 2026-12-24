@@ -263,6 +263,7 @@ namespace Cometa
             After(3000, () =>
             {
                 Check("a busca nao entra na pasta do sistema", Win.Browser.Items.Count == 0);
+                Check("sem recorte serrilhado na janela do computador", Win.Region == null);
                 Win.Bounds = new Rectangle(40, 30, 900, 560);
                 Check("a janela muda de lugar e de tamanho", Win.Left == 40 && Win.Width == 900 && Win.Height == 560);
                 Win.Browser.Search = "";
@@ -270,6 +271,14 @@ namespace Cometa
             After(2000, () =>
             {
                 Shot(Win, "13d-grande");
+                Win.Browser.SetMode(1); Shot(Win, "13e-lista");
+                Win.Browser.SetMode(2);
+            });
+            After(2500, () =>
+            {
+                Shot(Win, "13f-miniaturas");
+                Check("troca o modo de exibir", Win.Browser.Mode == 2);
+                Win.Browser.SetMode(0);
                 Off(other);
             });
             After(1000, () => Check("logo que cai a janela ainda esta la", tray.Windows.Count == 1));

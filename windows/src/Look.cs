@@ -96,9 +96,17 @@ namespace Cometa
         {
             get { var p = base.CreateParams; p.ExStyle |= 0x80; p.ClassStyle |= 0x20000; return p; }   // sem Alt+Tab; com sombra
         }
+        protected virtual bool Native { get { return false; } }
+        /// Verdadeiro no Windows 11; no 10 a janela fica de cantos retos.
+        protected bool Round11;
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int what, ref int value, int size);
+        bool Dwm(int what, int value) { try { return DwmSetWindowAttribute(Handle, what, ref value, 4) == 0; } catch (DllNotFoundException) { return false; } }
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
+            // Janela de computador: quem arredonda é o próprio Windows, sem serrilhado e sem sobras ao redimensionar.
+            if (Native) { Region = null; Round11 = Dwm(33, 2) && Dwm(34, ColorTranslator.ToWin32(Look.Gold)); Invalidate(); return; }
+            if (Round11) { Dwm(33, 0); Round11 = false; }
             using (var p = Look.Round(new RectangleF(0, 0, Width, Height), Corner)) Region = new Region(p);
             Invalidate();
         }

@@ -55,7 +55,21 @@ namespace Cometa
         float W { get { return Width / k; } }
         float H { get { return Height / k; } }
         bool Pc { get { return hub.Computer; } }
-        bool Rows { get { return Files && !Pc; } }
+        bool Rows { get { return Pc ? Mode == 1 : Files; } }
+        /// Como mostrar os arquivos de um computador: 0 ícones, 1 lista, 2 miniaturas grandes.
+        public int Mode { get { int m; return int.TryParse(Settings.Get("modo"), out m) && m >= 0 && m <= 2 ? m : 0; } }
+        bool Large { get { return Pc && Mode == 2; } }
+        public void SetMode(int m)
+        {
+            Settings.Set("modo", m.ToString()); scroll = 0; waiting.Clear(); asked.Clear();
+            foreach (var b in cache.Values) b.Dispose(); cache.Clear(); Invalidate();
+        }
+        public void AddViews(ToolStripItemCollection to)
+        {
+            var names = new[] { "Ícones", "Lista", "Miniaturas grandes" };
+            for (int i = 0; i < 3; i++) { int m = i; var one = new ToolStripMenuItem(names[i], null, (s, e) => SetMode(m)) { Checked = Mode == i }; to.Add(one); }
+        }
+        RectangleF Views { get { return new RectangleF(4, 3, 28, 22); } }
         string Query { get { return Pc && Files ? find.Text.Trim() : ""; } }
         float Top_ { get { return (Files && Folder.Length > 0 ? 66 : 36) + (Pc && Files ? 32 : 0); } }
         RectangleF Area { get { return new RectangleF(0, Top_, W, Math.Max(0, H - Top_ - 72)); } }
@@ -63,9 +77,9 @@ namespace Cometa
         RectangleF Back { get { return new RectangleF(0, Pc ? 66 : 34, 78, 24); } }
         RectangleF Minus { get { return new RectangleF(W - 28, 3, 26, 22); } }
         RectangleF Stop { get { return new RectangleF(W - 84, H - 66, 84, 24); } }
-        int Columns { get { return Pc ? Math.Max(2, (int)(W / 122)) : Math.Max(3, (int)(W / 125)); } }
+        int Columns { get { return Pc ? Math.Max(2, (int)(W / (Large ? 196 : 122))) : Math.Max(3, (int)(W / 125)); } }
         float CellW { get { return Rows ? W : (float)Math.Floor((W - (Columns - 1) * 2) / Columns); } }
-        float CellH { get { return Rows ? 40 : Pc ? 118 : CellW; } }
+        float CellH { get { return Rows ? 40 : Large ? 190 : Pc ? 118 : CellW; } }
         RectangleF Cell(int i)
         {
             var a = Area;
@@ -190,28 +204,36 @@ namespace Cometa
                 var parts = Folder.Split('/');
                 Look.Write(g, parts[parts.Length - 1], 13, Look.Gold, true, new RectangleF(84, Back.Y + 2, W - 168, 20));
             }
+            if (Pc)
+            {
+                // O botão mostra o modo atual: quadradinhos, linhas ou um quadro grande.
+                using (var gold = new SolidBrush(Look.Gold))
+                    if (Mode == 1) for (int y = 0; y < 3; y++) g.FillRectangle(gold, 11, 8 + y * 5, 14, 2);
+                    else if (Mode == 2) g.FillRectangle(gold, 11, 7, 14, 14);
+                    else for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) g.FillRectangle(gold, 11 + x * 8, 7 + y * 8, 6, 6);
+            }
             var area = Area; var state = g.Save(); g.SetClip(area, System.Drawing.Drawing2D.CombineMode.Intersect);
             int first = Rows ? (int)(scroll / 40) : (int)(scroll / (CellH + 2)) * Columns;
             for (int i = Math.Max(0, first); i < Items.Count; i++)
             {
                 var r = Cell(i); if (r.Top > area.Bottom) break;
                 var it = Items[i]; bool on = selected.Contains(i); var picture = Thumb(it);
-                if (Pc)
+                if (Pc && !Rows)
                 {
                     if (on) using (var p = Look.Round(r, 10)) Look.Fill(g, p, Look.A(0.25));
-                    var tile = new RectangleF(r.X + (r.Width - 76) / 2, r.Y + 6, 76, 76);
+                    float side = Large ? Math.Min(148, r.Width - 12) : 76; var tile = new RectangleF(r.X + (r.Width - side) / 2, r.Y + 6, side, side);
                     using (var p = Look.Round(tile, 10))
                     {
                         Look.Fill(g, p, Look.Lit);
                         if (picture != null) { var st = g.Save(); g.SetClip(p, System.Drawing.Drawing2D.CombineMode.Intersect); Fill(g, picture, tile); g.Restore(st); }
-                        else Look.Device(g, it.Dir ? "folder" : "file", new PointF(tile.X + 38, tile.Y + (it.Dir ? 38 : 32)), 34, Look.Gold);
+                        else Look.Device(g, it.Dir ? "folder" : "file", new PointF(tile.X + side / 2, tile.Y + side / 2 - (it.Dir ? 0 : 6)), side * 0.45f, Look.Gold);
                     }
                     var dot = System.IO.Path.GetExtension(it.n);
                     if (picture == null && !it.Dir && dot.Length > 1 && dot.Length < 7) Look.Write(g, dot.Substring(1).ToUpperInvariant(), 10, Look.Soft, true, new RectangleF(tile.X, tile.Bottom - 20, tile.Width, 14));
-                    Look.Write(g, it.n, 11, Look.Text, false, new RectangleF(r.X + 3, r.Y + 85, r.Width - 6, 16));
-                    if (!it.Dir) Look.Write(g, Size_(it.s), 10, Look.Soft, false, new RectangleF(r.X + 3, r.Y + 101, r.Width - 6, 14));
+                    Look.Write(g, it.n, 11, Look.Text, false, new RectangleF(r.X + 3, tile.Bottom + 3, r.Width - 6, 16));
+                    if (!it.Dir) Look.Write(g, Size_(it.s), 10, Look.Soft, false, new RectangleF(r.X + 3, tile.Bottom + 19, r.Width - 6, 14));
                 }
-                else if (Files)
+                else if (Rows)
                 {
                     if (on) using (var p = Look.Round(r, 8)) Look.Fill(g, p, Look.A(0.22));
                     var ic = new RectangleF(8, r.Y + 6, 28, 28);
@@ -289,6 +311,7 @@ namespace Cometa
             if (e.Button == MouseButtons.Right && Area.Contains(p)) { selected.Clear(); Invalidate(); Menu_(e.Location); return; }
             if (e.Button != MouseButtons.Left) return;
             // No computador, a janela anda pela tela puxando a parte de cima.
+            if (Pc && Views.Contains(p)) { var v = new ContextMenuStrip(); AddViews(v.Items); v.Show(this, e.Location); return; }
             if (Pc && p.Y < 34 && !Minus.Contains(p)) { movingFrom = MousePosition; windowAt = Parent.Location; return; }
             var tabs = Tabs;
             if (Minus.Contains(p)) ((PhoneForm)Parent).ShowMenu(Parent.PointToClient(PointToScreen(e.Location)));

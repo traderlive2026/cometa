@@ -189,6 +189,7 @@ final class PhoneView: NSView {
         func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; m.addItem(i) }
         if case .busy = hub.state { add("Cancelar envio", #selector(cancel)) }
         if hub.canReconnect { add("Reconectar", #selector(again)) }
+        if hub.computer { browser.viewItems().forEach { m.addItem($0) } }
         if !hub.computer { add(big ? "Deixar pequeno" : "Ver fotos e arquivos", #selector(grow)) }
         add("Mostrar dispositivos encontrados", #selector(found))
         add("Mostrar recebidos", #selector(show)); add("Informações do aparelho", #selector(about))
