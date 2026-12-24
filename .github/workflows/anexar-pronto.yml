@@ -1,0 +1,22 @@
+# Uso único: assina o pacote do Mac montado no Mac do dono e anexa à versão 0.8.1.
+name: Anexar pacote do Mac pronto
+on:
+  push:
+    branches: [teste]
+permissions:
+  contents: write
+jobs:
+  anexar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          CHAVE: ${{ secrets.COMETA_ASSINATURA_BASE64 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Z=Cometa-0.8.1-mac.zip
+          echo "$(cat soma)  $Z" | sha256sum -c -
+          printf %s "$CHAVE" | base64 -d > /tmp/chave.pem
+          openssl pkeyutl -sign -rawin -inkey /tmp/chave.pem -in $Z -out $Z.sig
+          rm /tmp/chave.pem
+          gh release upload v0.8.1 $Z $Z.sig -R "$GITHUB_REPOSITORY" --clobber
